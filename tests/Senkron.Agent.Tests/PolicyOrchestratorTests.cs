@@ -1,0 +1,272 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Senkron.Agent.Configuration;
+using Senkron.Agent.Firewall;
+using Senkron.Agent.Services;
+using Senkron.Agent.Storage;
+using Senkron.Shared.Contracts;
+using Senkron.Shared.Enums;
+using Senkron.Shared.Models;
+
+namespace Senkron.Agent.Tests;
+
+public sealed class PolicyOrchestratorTests : IDisposable
+{
+    private readonly string _tempDir;
+    private readonly TestTimeProvider _clock;
+    private readonly FileAgentStateStore _stateStore;
+    private readonly FileAgentIdentityStore _identityStore;
+    private readonly SimulatedNetworkPolicyProvider _networkProvider;
+    private readonly FakeAppProvider _appProvider;
+    private readonly FakeProbe _probe;
+    private readonly InMemoryEventCollector _events;
+
+    public PolicyOrchestratorTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "senkron-orch-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+        _clock = new TestTimeProvider(new DateTimeOffset(2026, 11, 29, 10, 0, 0, TimeSpan.Zero));
+        _stateStore = new FileAgentStateStore(Path.Combine(_tempDir, "state.json"), NullLogger<FileAgentStateStore>.Instance);
+        _identityStore = new FileAgentIdentityStore(Path.Combine(_tempDir, "identity.json"), NullLogger<FileAgentIdentityStore>.Instance);
+        _networkProvider = new SimulatedNetworkPolicyProvider(NullLogger<SimulatedNetworkPolicyProvider>.Instance);
+        _appProvider = new FakeAppProvider();
+        _probe = new FakeProbe { IsReachable = true };
+        _events = new InMemoryEventCollector();
+
+        _identityStore.SaveAsync(new AgentIdentity
+        {
+            DeviceId = "LAB-PC-01",
+            DeviceToken = "secret-token",
+            ServerUrl = "https://192.168.122.1:5443",
+            ServerThumbprintSha256 = new string('A', 64)
+        }).GetAwaiter().GetResult();
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempDir))
+            Directory.Delete(_tempDir, recursive: true);
+    }
+
+    private PolicyOrchestrator CreateOrchestrator() => new(
+        _networkProvider,
+        _appProvider,
+        _stateStore,
+        _identityStore,
+        _probe,
+        _events,
+        new LoggingTrayNotifier(NullLogger<LoggingTrayNotifier>.Instance),
+        Options.Create(new AgentOptions { DataDirectory = _tempDir }),
+        _clock,
+        NullLogger<PolicyOrchestrator>.Instance);
+
+    [Fact]
+    public async Task ApplyCommand_FailSafeRollback_WhenManagementProbeFails()
+    {
+        _probe.IsReachable = false;
+        var orch = CreateOrchestrator();
+
+        var cmd = new PolicyCommand
+        {
+            TargetDeviceId = "LAB-PC-01",
+            SessionId = "exam-1",
+            PolicyVersion = 1,
+            DesiredPolicy = new PolicyState
+            {
+                ModeName = "Sınav",
+                ModeType = PolicyModeType.Exam,
+                InternetAllowed = false,
+                ExpiresAtUtc = _clock.GetUtcNow().AddMinutes(30)
+            }
+        };
+
+        var result = await orch.ApplyCommandAsync(cmd);
+
+        Assert.False(result.NetworkApplied);
+        Assert.False(await _networkProvider.IsRestrictedAsync());
+        Assert.True(orch.CurrentPolicy.InternetAllowed);
+        Assert.Contains("automatically reverted", result.NetworkMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ApplyCommand_DuplicateIdIsIdempotent_AndClosedSessionRejectsDelayedCommands()
+    {
+        var orch = CreateOrchestrator();
+        var cmdId = Guid.NewGuid();
+
+        var examCmd = new PolicyCommand
+        {
+            CommandId = cmdId,
+            TargetDeviceId = "LAB-PC-01",
+            SessionId = "exam-42",
+            PolicyVersion = 1,
+            DesiredPolicy = new PolicyState
+            {
+                ModeName = "Sınav",
+                ModeType = PolicyModeType.Exam,
+                InternetAllowed = false,
+                ExpiresAtUtc = _clock.GetUtcNow().AddMinutes(20)
+            }
+        };
+
+        var first = await orch.ApplyCommandAsync(examCmd);
+        Assert.Equal(CommandStatus.Applied, first.Status);
+        Assert.False(orch.CurrentPolicy.InternetAllowed);
+
+        // Sending exact same command again must stay restricted (never toggle/invert)
+        var dup = await orch.ApplyCommandAsync(examCmd);
+        Assert.Equal(CommandStatus.Applied, dup.Status);
+        Assert.False(orch.CurrentPolicy.InternetAllowed);
+
+        // Revert & close session
+        var revert = await orch.RevertToNormalAsync(Guid.NewGuid(), "exam-42", "Exam ended");
+        Assert.Equal(CommandStatus.Applied, revert.Status);
+        Assert.True(orch.CurrentPolicy.InternetAllowed);
+
+        // Delayed command for closed session-42 must be rejected
+        var delayed = examCmd with { CommandId = Guid.NewGuid(), PolicyVersion = 2 };
+        var delayedRes = await orch.ApplyCommandAsync(delayed);
+        Assert.Equal(CommandStatus.Rejected, delayedRes.Status);
+        Assert.True(orch.CurrentPolicy.InternetAllowed);
+    }
+
+    [Fact]
+    public async Task ApplyCommand_ReportsPartialSuccess_WhenAppRestrictionFails()
+    {
+        _appProvider.ShouldFail = true;
+        var orch = CreateOrchestrator();
+
+        var cmd = new PolicyCommand
+        {
+            TargetDeviceId = "LAB-PC-01",
+            SessionId = "exam-partial",
+            PolicyVersion = 1,
+            DesiredPolicy = new PolicyState
+            {
+                ModeName = "Sınav",
+                ModeType = PolicyModeType.Exam,
+                InternetAllowed = false,
+                BlockedApplications = ["chrome.exe"],
+                ExpiresAtUtc = _clock.GetUtcNow().AddMinutes(15)
+            }
+        };
+
+        var result = await orch.ApplyCommandAsync(cmd);
+        Assert.Equal(CommandStatus.PartiallyApplied, result.Status);
+        Assert.True(result.NetworkApplied);
+        Assert.False(result.AppRestrictionApplied);
+        Assert.True(orch.HasUnverifiedRestrictions);
+    }
+
+    [Fact]
+    public async Task OfflineDeadline_AutomaticallyRevertsToNormalWhenTimeExpires()
+    {
+        var orch = CreateOrchestrator();
+        var deadline = _clock.GetUtcNow().AddMinutes(10);
+
+        await orch.ApplyCommandAsync(new PolicyCommand
+        {
+            TargetDeviceId = "LAB-PC-01",
+            SessionId = "exam-timer",
+            PolicyVersion = 1,
+            DesiredPolicy = new PolicyState
+            {
+                ModeName = "Sınav",
+                ModeType = PolicyModeType.Exam,
+                InternetAllowed = false,
+                ExpiresAtUtc = deadline
+            }
+        });
+
+        Assert.False(orch.CurrentPolicy.InternetAllowed);
+
+        // Before deadline: stays restricted
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        Assert.False(await orch.CheckDeadlineAsync());
+        Assert.False(orch.CurrentPolicy.InternetAllowed);
+
+        // Past deadline: auto reverts even offline
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.True(await orch.CheckDeadlineAsync());
+        Assert.True(orch.CurrentPolicy.InternetAllowed);
+        Assert.False(await _networkProvider.IsRestrictedAsync());
+    }
+
+    [Fact]
+    public async Task RebootRecovery_ReEnforcesActiveDeadlineWithoutExtending_AndRevertsIfExpired()
+    {
+        var deadline = _clock.GetUtcNow().AddMinutes(15);
+        var orchBeforeReboot = CreateOrchestrator();
+
+        await orchBeforeReboot.ApplyCommandAsync(new PolicyCommand
+        {
+            TargetDeviceId = "LAB-PC-01",
+            SessionId = "exam-reboot",
+            PolicyVersion = 1,
+            DesiredPolicy = new PolicyState
+            {
+                ModeName = "Sınav",
+                ModeType = PolicyModeType.Exam,
+                InternetAllowed = false,
+                ExpiresAtUtc = deadline
+            }
+        });
+
+        // Simulate reboot 5 minutes later (deadline still 10 minutes away)
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var freshNetProvider = new SimulatedNetworkPolicyProvider(NullLogger<SimulatedNetworkPolicyProvider>.Instance);
+        var orchAfterReboot = new PolicyOrchestrator(
+            freshNetProvider,
+            _appProvider,
+            _stateStore,
+            _identityStore,
+            _probe,
+            _events,
+            new LoggingTrayNotifier(NullLogger<LoggingTrayNotifier>.Instance),
+            Options.Create(new AgentOptions { DataDirectory = _tempDir }),
+            _clock,
+            NullLogger<PolicyOrchestrator>.Instance);
+
+        await orchAfterReboot.InitializeOnStartupAsync();
+        Assert.True(await freshNetProvider.IsRestrictedAsync());
+        Assert.Equal(deadline, orchAfterReboot.CurrentPolicy.ExpiresAtUtc);
+
+        // Simulate second reboot AFTER deadline has passed
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        var orchAfterExpiry = CreateOrchestrator();
+        await orchAfterExpiry.InitializeOnStartupAsync();
+        Assert.True(orchAfterExpiry.CurrentPolicy.InternetAllowed);
+        Assert.False(await _networkProvider.IsRestrictedAsync());
+    }
+
+    private sealed class FakeAppProvider : IAppRestrictionProvider
+    {
+        public bool ShouldFail { get; set; }
+
+        public Task<AppRestrictionResult> ApplyRestrictionsAsync(IReadOnlyList<string> blockedApplications, int openAppWarningSeconds, CancellationToken cancellationToken = default) =>
+            Task.FromResult(ShouldFail
+                ? AppRestrictionResult.Fail("Simulated AppLocker error")
+                : AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, "Applied"));
+
+        public Task<AppRestrictionResult> ClearRestrictionsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(AppRestrictionResult.Ok(AppRestrictionMode.None, "Cleared"));
+
+        public Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult((true, true));
+    }
+
+    private sealed class FakeProbe : IManagementConnectivityProbe
+    {
+        public bool IsReachable { get; set; } = true;
+        public Task<bool> VerifyConnectivityAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(IsReachable);
+    }
+
+    private sealed class TestTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _utcNow;
+        public TestTimeProvider(DateTimeOffset startUtc) => _utcNow = startUtc;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
+    }
+}
