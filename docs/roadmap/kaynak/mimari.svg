@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 330" width="680" height="330" font-family="Noto Serif" font-size="12">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#333"/></marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="330" fill="#fff"/>
+  <!-- containers -->
+  <rect x="8" y="8" width="262" height="246" rx="6" fill="#f3f3f3" stroke="#555" stroke-width="1"/>
+  <text x="139" y="30" text-anchor="middle" font-weight="700" font-size="12.5">Öğretim Görevlisi Bilgisayarı</text>
+  <rect x="410" y="8" width="262" height="314" rx="6" fill="#f3f3f3" stroke="#555" stroke-width="1"/>
+  <text x="541" y="30" text-anchor="middle" font-weight="700" font-size="12.5">Öğrenci Bilgisayarı</text>
+  <!-- left boxes -->
+  <g stroke="#333" stroke-width="1" fill="#fff">
+    <rect x="24" y="44" width="230" height="50" rx="4"/>
+    <rect x="24" y="118" width="230" height="50" rx="4"/>
+    <rect x="24" y="192" width="230" height="50" rx="4"/>
+    <rect x="426" y="44" width="230" height="50" rx="4"/>
+    <rect x="426" y="118" width="230" height="50" rx="4"/>
+    <rect x="426" y="192" width="230" height="50" rx="4"/>
+    <rect x="426" y="260" width="230" height="50" rx="4"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="139" y="65" font-weight="700">Yönetim Paneli</text>
+    <text x="139" y="83" font-size="11" fill="#444">WPF</text>
+    <text x="139" y="139" font-weight="700">Yönetim Sunucusu</text>
+    <text x="139" y="157" font-size="11" fill="#444">ASP.NET Core, SignalR</text>
+    <text x="139" y="213" font-weight="700">Veritabanı</text>
+    <text x="139" y="231" font-size="11" fill="#444">SQLite, Entity Framework Core</text>
+    <text x="541" y="65" font-weight="700">Yardımcı Uygulama</text>
+    <text x="541" y="83" font-size="11" fill="#444">öğrenciye uyarı gösterir</text>
+    <text x="541" y="139" font-weight="700">Öğrenci Hizmeti</text>
+    <text x="541" y="157" font-size="11" fill="#444">.NET Windows hizmeti</text>
+    <text x="541" y="213" font-weight="700">Windows Bileşenleri</text>
+    <text x="541" y="231" font-size="11" fill="#444">Güvenlik duvarı, AppLocker, WMI</text>
+    <text x="541" y="281" font-weight="700">Yerel Kayıt Tamponu</text>
+    <text x="541" y="299" font-size="11" fill="#444">SQLite</text>
+  </g>
+  <!-- connectors -->
+  <g stroke="#333" stroke-width="1.1" fill="none">
+    <path d="M139 94V118" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M139 168V192" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M541 94V118" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M541 168V192" marker-end="url(#a)"/>
+    <path d="M656 143H664V285H656" marker-end="url(#a)"/>
+    <path d="M254 143H426" stroke-width="1.6" marker-start="url(#a)" marker-end="url(#a)"/>
+  </g>
+  <text x="340" y="126" text-anchor="middle" font-size="11.5" font-weight="700">SignalR</text>
+  <text x="340" y="162" text-anchor="middle" font-size="11">HTTPS (TLS)</text>
+  <text x="548" y="110" font-size="10.5" fill="#444">Named Pipe</text>
+</svg>
