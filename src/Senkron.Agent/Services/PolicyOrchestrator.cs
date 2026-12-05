@@ -73,12 +73,6 @@ public sealed class PolicyOrchestrator
             var policy = _state.EffectivePolicy;
             var now = _timeProvider.GetUtcNow();
 
-            if (!policy.HasAnyRestriction)
-            {
-                _logger.LogInformation("Startup state: Normal mode (no active restrictions).");
-                return;
-            }
-
             if (policy.ExpiresAtUtc.HasValue && policy.ExpiresAtUtc.Value <= now)
             {
                 _logger.LogInformation(
@@ -91,6 +85,12 @@ public sealed class PolicyOrchestrator
                     policy.SessionId,
                     "Session deadline expired while offline/powered off.",
                     cancellationToken);
+                return;
+            }
+
+            if (!policy.HasAnyRestriction)
+            {
+                _logger.LogInformation("Startup state: {Mode} (no active restrictions).", policy.ModeName);
                 return;
             }
 
@@ -141,6 +141,9 @@ public sealed class PolicyOrchestrator
             {
                 return Reject(command, deviceId, "Desired policy deadline has already passed.");
             }
+
+            if (command.OrderAcrossSessions && command.PolicyVersion < _state.LastOrderedPolicyVersion)
+                return Reject(command, deviceId, "A newer management policy has already been processed.");
 
             // 4. Idempotency: duplicate command ID returns current verified state without inverting
             if (_state.ProcessedCommandIds.Contains(command.CommandId))
@@ -224,6 +227,8 @@ public sealed class PolicyOrchestrator
             _state = _state with
             {
                 EffectivePolicy = status == CommandStatus.Failed ? _state.EffectivePolicy : verifiedPolicy,
+                LastOrderedPolicyVersion = command.OrderAcrossSessions
+                    ? command.PolicyVersion : _state.LastOrderedPolicyVersion,
                 HasUnverifiedRestrictions = hasUnverified,
                 LastUpdatedUtc = now,
                 ProcessedCommandIds = processed
@@ -301,7 +306,7 @@ public sealed class PolicyOrchestrator
         {
             await EnsureInitializedCoreAsync(cancellationToken);
             var policy = _state.EffectivePolicy;
-            if (!policy.HasAnyRestriction || !policy.ExpiresAtUtc.HasValue)
+            if (!policy.ExpiresAtUtc.HasValue)
                 return false;
 
             if (_timeProvider.GetUtcNow() < policy.ExpiresAtUtc.Value)

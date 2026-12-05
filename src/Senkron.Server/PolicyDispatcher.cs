@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using Senkron.Shared.Contracts;
@@ -13,12 +12,11 @@ public sealed record TrackedCommand(PolicyCommand Command, CommandStatus Status,
 
 public sealed class PolicyDispatcher(
     DeviceRegistry devices,
+    ServerStore store,
     IHubContext<ManagementHub, ISenkronClient> hub,
     TimeProvider clock,
     ILogger<PolicyDispatcher> logger)
 {
-    private readonly ConcurrentDictionary<Guid, TrackedCommand> _commands = new();
-
     // Called inside the management host (for example by the WPF ViewModel).
     public async Task<IReadOnlyList<PolicyDispatch>> SendPolicyAsync(IEnumerable<string> deviceIds, PolicyState policy)
     {
@@ -32,32 +30,21 @@ public sealed class PolicyDispatcher(
             || (needsDeadline && (string.IsNullOrWhiteSpace(policy.SessionId) || policy.ExpiresAtUtc is null)))
             throw new ArgumentException("Sınav ve kısıtlamalar için geçerli bir oturum ve bitiş zamanı gerekli.", nameof(policy));
 
+        var targets = deviceIds.Distinct(StringComparer.Ordinal).ToArray();
+        var registered = targets.Where(devices.IsRegistered).ToHashSet(StringComparer.Ordinal);
+        store.SaveTargets(registered.ToArray(), policy);
+
         var results = new List<PolicyDispatch>();
-        foreach (var deviceId in deviceIds.Distinct(StringComparer.Ordinal))
+        foreach (var deviceId in targets)
         {
-            var connectionId = devices.GetConnectionId(deviceId);
+            var connectionId = registered.Contains(deviceId) ? devices.GetConnectionId(deviceId) : null;
             if (connectionId is null)
             {
                 results.Add(new PolicyDispatch(deviceId, null));
                 continue;
             }
 
-            var expires = now.AddSeconds(30);
-            if (policy.ExpiresAtUtc is { } policyEnd && policyEnd < expires)
-                expires = policyEnd;
-
-            var command = new PolicyCommand
-            {
-                TargetDeviceId = deviceId,
-                SessionId = policy.SessionId,
-                PolicyVersion = policy.PolicyVersion,
-                IssuedAtUtc = now,
-                CommandValidUntilUtc = expires,
-                DesiredPolicy = policy
-            };
-
-            var pending = new TrackedCommand(command, CommandStatus.Sent);
-            _commands[command.CommandId] = pending;
+            var command = TrackPolicyCommand(deviceId, policy, now);
             try
             {
                 await hub.Clients.Client(connectionId).ApplyPolicyAsync(command);
@@ -66,7 +53,7 @@ public sealed class PolicyDispatcher(
             {
                 logger.LogWarning(error, "Could not verify delivery of command {CommandId} to {DeviceId}.",
                     command.CommandId, deviceId);
-                _commands.TryUpdate(command.CommandId, pending with { Status = CommandStatus.Unverified }, pending);
+                store.SetCommandStatus(command.CommandId, CommandStatus.Unverified);
             }
 
             results.Add(new PolicyDispatch(deviceId, command.CommandId));
@@ -77,11 +64,37 @@ public sealed class PolicyDispatcher(
 
     public TrackedCommand? GetCommand(Guid commandId)
     {
-        var tracked = _commands.GetValueOrDefault(commandId);
-        if (tracked is { Status: CommandStatus.Sent } && tracked.Command.IssuedAtUtc.AddMinutes(2) <= clock.GetUtcNow())
-            return tracked with { Status = CommandStatus.TimedOut };
+        var tracked = store.ReadCommand(commandId);
+        return tracked is null ? null : ResolveStatus(tracked);
+    }
 
-        return tracked;
+    public IReadOnlyList<TrackedCommand> GetRecentCommands(string deviceId, int limit = 100) =>
+        store.ReadRecentCommands(deviceId, limit).Select(ResolveStatus).ToArray();
+
+    public PolicyState? GetDesiredPolicy(string deviceId)
+    {
+        var policy = store.ReadTarget(deviceId);
+        return policy?.ExpiresAtUtc <= clock.GetUtcNow() ? null : policy;
+    }
+
+    public int GetLatestPolicyVersion(string deviceId) => store.ReadTarget(deviceId)?.PolicyVersion ?? 0;
+
+    private TrackedCommand ResolveStatus(TrackedCommand tracked) =>
+        tracked.Status == CommandStatus.Sent && tracked.Command.IssuedAtUtc.AddMinutes(2) <= clock.GetUtcNow()
+            ? tracked with { Status = CommandStatus.TimedOut } : tracked;
+
+    internal PolicyCommand? GetPolicyForReconnect(DeviceHeartbeat state)
+    {
+        var desired = GetDesiredPolicy(state.DeviceId);
+        if (desired is null)
+            return null;
+
+        var actual = state.CurrentPolicy;
+        if (!state.HasUnverifiedRestrictions && actual.PolicyVersion >= desired.PolicyVersion
+            && actual.SessionId == desired.SessionId && actual.ModeType == desired.ModeType)
+            return null;
+
+        return TrackPolicyCommand(state.DeviceId, desired, clock.GetUtcNow());
     }
 
     internal bool TryRecordResult(CommandResult result)
@@ -90,18 +103,35 @@ public sealed class PolicyDispatcher(
                 or CommandStatus.Failed or CommandStatus.Unverified or CommandStatus.Rejected))
             return false;
 
-        while (_commands.TryGetValue(result.CommandId, out var tracked))
+        var tracked = store.ReadCommand(result.CommandId);
+        if (tracked is null || tracked.Command.TargetDeviceId != result.DeviceId
+            || tracked.Command.SessionId != result.SessionId
+            || tracked.Command.PolicyVersion != result.PolicyVersion)
+            return false;
+
+        if (tracked.Result is null)
+            store.SetCommandStatus(result.CommandId, result.Status, result);
+
+        return true;
+    }
+
+    private PolicyCommand TrackPolicyCommand(string deviceId, PolicyState policy, DateTimeOffset now)
+    {
+        var expires = now.AddSeconds(30);
+        if (policy.ExpiresAtUtc is { } end && end < expires)
+            expires = end;
+
+        var command = new PolicyCommand
         {
-            if (tracked.Command.TargetDeviceId != result.DeviceId
-                || tracked.Command.SessionId != result.SessionId
-                || tracked.Command.PolicyVersion != result.PolicyVersion)
-                return false;
-
-            if (tracked.Result is not null
-                || _commands.TryUpdate(result.CommandId, tracked with { Status = result.Status, Result = result }, tracked))
-                return true;
-        }
-
-        return false;
+            TargetDeviceId = deviceId,
+            SessionId = policy.SessionId,
+            PolicyVersion = policy.PolicyVersion,
+            OrderAcrossSessions = true,
+            IssuedAtUtc = now,
+            CommandValidUntilUtc = expires,
+            DesiredPolicy = policy
+        };
+        store.AddCommand(command);
+        return command;
     }
 }

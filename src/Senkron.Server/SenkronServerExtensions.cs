@@ -10,11 +10,15 @@ namespace Senkron.Server;
 
 public static class SenkronServerExtensions
 {
-    public static IServiceCollection AddSenkronServer(this IServiceCollection services)
+    public static IServiceCollection AddSenkronServer(this IServiceCollection services, string? databasePath = null)
     {
         services.TryAddSingleton(TimeProvider.System);
+        var path = databasePath ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Senkron", "Server", "senkron.db");
+        services.AddSingleton(_ => new ServerStore(path));
         services.AddSingleton<DeviceRegistry>();
         services.AddSingleton<PolicyDispatcher>();
+        services.AddSingleton<PolicyProfiles>();
         services.AddSignalR();
         return services;
     }
