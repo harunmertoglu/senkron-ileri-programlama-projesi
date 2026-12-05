@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Senkron.Agent/Senkron.Agent.csproj" />
+    <Project Path="src/Senkron.Server/Senkron.Server.csproj" />
     <Project Path="src/Senkron.Shared/Senkron.Shared.csproj" />
   </Folder>
   <Folder Name="/tests/">

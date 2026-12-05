@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Senkron.Agent\Senkron.Agent.csproj" />
+    <ProjectReference Include="..\..\src\Senkron.Server\Senkron.Server.csproj" />
     <ProjectReference Include="..\..\src\Senkron.Shared\Senkron.Shared.csproj" />
     <ProjectReference Include="..\..\tools\Senkron.MockServer\Senkron.MockServer.csproj" />
   </ItemGroup>
