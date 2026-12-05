@@ -131,6 +131,39 @@ public sealed class PolicyOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task ApplyCommand_OlderServerVersionCannotReplaceNormalAfterRestart()
+    {
+        var orch = CreateOrchestrator();
+        var normal = new PolicyCommand
+        {
+            TargetDeviceId = "LAB-PC-01",
+            DesiredPolicy = PolicyState.Normal(2),
+            PolicyVersion = 2,
+            OrderAcrossSessions = true
+        };
+        Assert.Equal(CommandStatus.Applied, (await orch.ApplyCommandAsync(normal)).Status);
+
+        var afterRestart = CreateOrchestrator();
+        var delayed = new PolicyCommand
+        {
+            TargetDeviceId = normal.TargetDeviceId,
+            PolicyVersion = 1,
+            OrderAcrossSessions = true,
+            SessionId = "older-quiz",
+            DesiredPolicy = new PolicyState
+            {
+                ModeType = PolicyModeType.Exam,
+                InternetAllowed = false,
+                ExpiresAtUtc = _clock.GetUtcNow().AddMinutes(5)
+            }
+        };
+
+        Assert.Equal(CommandStatus.Rejected, (await afterRestart.ApplyCommandAsync(delayed)).Status);
+        Assert.Equal(PolicyModeType.Normal, afterRestart.CurrentPolicy.ModeType);
+        Assert.False(await _networkProvider.IsRestrictedAsync());
+    }
+
+    [Fact]
     public async Task ApplyCommand_ReportsPartialSuccess_WhenAppRestrictionFails()
     {
         _appProvider.ShouldFail = true;

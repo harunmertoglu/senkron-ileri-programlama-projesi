@@ -33,7 +33,7 @@ public sealed class ManagementHub(DeviceRegistry devices, PolicyDispatcher dispa
 
     public Task ReportHeartbeatAsync(DeviceHeartbeat heartbeat)
     {
-        if (heartbeat is null || !devices.RecordHeartbeat(Context.ConnectionId, heartbeat))
+        if (heartbeat is null || heartbeat.CurrentPolicy is null || !devices.RecordHeartbeat(Context.ConnectionId, heartbeat))
             throw new HubException("Bu cihaz için geçerli bir bağlantı yok.");
 
         return Task.CompletedTask;
@@ -42,7 +42,7 @@ public sealed class ManagementHub(DeviceRegistry devices, PolicyDispatcher dispa
     public async Task<PolicyCommand?> ReportCurrentStateAsync(DeviceHeartbeat currentState)
     {
         await ReportHeartbeatAsync(currentState);
-        return null;
+        return dispatcher.GetPolicyForReconnect(currentState);
     }
 
     public Task ReportCommandResultAsync(CommandResult result)
@@ -56,8 +56,10 @@ public sealed class ManagementHub(DeviceRegistry devices, PolicyDispatcher dispa
 
     public Task<int> SyncEventsAsync(IReadOnlyList<ActivityEvent> events)
     {
-        // Agent retains its buffered events until the persistent event store is wired up.
-        return Task.FromResult(0);
+        if (events is null || events.Count > 100 || !devices.TryRecordEvents(Context.ConnectionId, events))
+            throw new HubException("Etkinlik paketi bu bağlantı için geçerli değil.");
+
+        return Task.FromResult(events.Count);
     }
 
     public Task<bool> ConfirmConnectivityAsync(string deviceId) =>

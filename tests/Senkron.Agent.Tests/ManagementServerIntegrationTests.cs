@@ -1,19 +1,23 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Senkron.Agent.Configuration;
 using Senkron.Agent.Firewall;
+using Senkron.Agent.Security;
 using Senkron.Agent.Services;
 using Senkron.Agent.Storage;
 using Senkron.Agent.Workers;
 using Senkron.MockServer;
 using Senkron.Server;
+using Senkron.Shared.Contracts;
 using Senkron.Shared.Enums;
 using Senkron.Shared.Models;
 
@@ -24,21 +28,14 @@ public sealed class ManagementServerIntegrationTests
     [Fact]
     public async Task TwoAgentsPairAndReportSeparateResultsForSelectedDevices()
     {
+        using var folder = new TempDirectory();
         using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.ConfigureKestrel(server =>
-            server.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        builder.Services.AddSenkronServer();
-        await using var app = builder.Build();
-        app.MapSenkronServer();
-        await app.StartAsync();
+        await using var app = await StartServerAsync(folder, certificate, TimeProvider.System);
 
-        var address = app.Services.GetRequiredService<IServer>()
-            .Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        var address = GetServerAddress(app);
         var fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
         var registry = app.Services.GetRequiredService<DeviceRegistry>();
         var dispatcher = app.Services.GetRequiredService<PolicyDispatcher>();
-        using var folder = new TempDirectory();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         using var first = new TestAgent(Path.Combine(folder.Path, "first"));
         using var second = new TestAgent(Path.Combine(folder.Path, "second"));
@@ -93,6 +90,35 @@ public sealed class ManagementServerIntegrationTests
             var onlineResult = await WaitForResultAsync(dispatcher,
                 Assert.Single(next, dispatch => dispatch.DeviceId == firstId), deadline.Token);
             Assert.Equal(CommandStatus.Applied, onlineResult.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.SendPolicyAsync([secondId], exam));
+
+            using var reconnecting = new TestAgent(Path.Combine(folder.Path, "second"));
+            await reconnecting.Worker.StartAsync(deadline.Token);
+            try
+            {
+                await WaitForAsync(() => reconnecting.Orchestrator.CurrentPolicy.PolicyVersion == 3, deadline.Token);
+                Assert.Equal(exam.ExpiresAtUtc, reconnecting.Orchestrator.CurrentPolicy.ExpiresAtUtc);
+            }
+            finally
+            {
+                await reconnecting.Worker.StopAsync(CancellationToken.None);
+            }
+
+            await WaitForAsync(() => registry.GetDevices().Single(device => device.DeviceId == secondId)
+                .ConnectionStatus == DeviceConnectionStatus.Offline, deadline.Token);
+            Assert.Null(Assert.Single(await dispatcher.SendPolicyAsync([secondId], PolicyState.Normal(4))).CommandId);
+            using var ending = new TestAgent(Path.Combine(folder.Path, "second"));
+            await ending.Worker.StartAsync(deadline.Token);
+            try
+            {
+                await WaitForAsync(() => ending.Orchestrator.CurrentPolicy.PolicyVersion == 4, deadline.Token);
+                Assert.Equal(PolicyModeType.Normal, ending.Orchestrator.CurrentPolicy.ModeType);
+                Assert.Null(ending.Orchestrator.CurrentPolicy.ExpiresAtUtc);
+            }
+            finally
+            {
+                await ending.Worker.StopAsync(CancellationToken.None);
+            }
         }
         finally
         {
@@ -100,6 +126,157 @@ public sealed class ManagementServerIntegrationTests
             await first.Worker.StopAsync(CancellationToken.None);
             await app.StopAsync();
         }
+    }
+
+    [Fact]
+    public async Task ExpiredQuizIsNotReplayedAndDoesNotLeaveAgentInExamMode()
+    {
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        var clock = new TestClock();
+        await using var app = await StartServerAsync(folder, certificate, clock);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var online = new TestAgent(Path.Combine(folder.Path, "online"), clock);
+        using var offline = new TestAgent(Path.Combine(folder.Path, "offline"), clock);
+        var registry = app.Services.GetRequiredService<DeviceRegistry>();
+        var dispatcher = app.Services.GetRequiredService<PolicyDispatcher>();
+        var thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        var address = GetServerAddress(app);
+        var onlineId = await online.PairAsync(address, registry.GeneratePairingCode(), thumbprint, deadline.Token);
+        var offlineId = await offline.PairAsync(address, registry.GeneratePairingCode(), thumbprint, deadline.Token);
+        await online.Worker.StartAsync(deadline.Token);
+        try
+        {
+            await WaitForAsync(() => registry.GetDevices().Any(device => device.DeviceId == onlineId
+                && device.ConnectionStatus == DeviceConnectionStatus.Online), deadline.Token);
+            var quiz = new PolicyState
+            {
+                ModeType = PolicyModeType.Exam,
+                ModeName = "Zamanlı quiz",
+                SessionId = "timed-quiz",
+                PolicyVersion = 1,
+                ExpiresAtUtc = clock.GetUtcNow().AddMinutes(1)
+            };
+            var sent = await dispatcher.SendPolicyAsync([onlineId, offlineId], quiz);
+            await WaitForResultAsync(dispatcher, sent[0], deadline.Token);
+            Assert.Null(sent[1].CommandId);
+
+            clock.Advance(TimeSpan.FromMinutes(2));
+            Assert.True(await online.Orchestrator.CheckDeadlineAsync(deadline.Token));
+            Assert.Equal(PolicyModeType.Normal, online.Orchestrator.CurrentPolicy.ModeType);
+            Assert.Null(dispatcher.GetDesiredPolicy(offlineId));
+            Assert.Equal(1, dispatcher.GetLatestPolicyVersion(offlineId));
+
+            await offline.Worker.StartAsync(deadline.Token);
+            // ConnectionEstablished is uploaded after the reconnect policy call completes.
+            await WaitForAsync(() => registry.GetRecentEvents(offlineId).Any(evt =>
+                evt.EventType == ActivityEventType.ConnectionEstablished), deadline.Token);
+            Assert.Equal(PolicyModeType.Normal, offline.Orchestrator.CurrentPolicy.ModeType);
+            Assert.Equal(0, offline.Orchestrator.CurrentPolicy.PolicyVersion);
+        }
+        finally
+        {
+            await offline.Worker.StopAsync(CancellationToken.None);
+            await online.Worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task ServerRestartPreservesPairingPolicyResultsProfilesAndDeduplicatedEvents()
+    {
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        PairingIdentity identity;
+        Guid commandId;
+        ActivityEvent activity;
+        var profile = new PolicyState { ModeType = PolicyModeType.Lesson, ModeName = "Ders profili" };
+
+        await using (var app = await StartServerAsync(folder, certificate, TimeProvider.System))
+        using (var agent = new TestAgent(Path.Combine(folder.Path, "agent")))
+        {
+            var registry = app.Services.GetRequiredService<DeviceRegistry>();
+            var dispatcher = app.Services.GetRequiredService<PolicyDispatcher>();
+            var paired = await agent.Pairing.PairAsync(GetServerAddress(app), registry.GeneratePairingCode(), thumbprint, deadline.Token);
+            Assert.True(paired.Success, paired.Message);
+            identity = new PairingIdentity(paired.Identity!.DeviceId, paired.Identity.DeviceToken);
+
+            await agent.Worker.StartAsync(deadline.Token);
+            try
+            {
+                await WaitForAsync(() => registry.GetDevices().Single().LastHeartbeat is not null, deadline.Token);
+                var dispatch = Assert.Single(await dispatcher.SendPolicyAsync([identity.Id], profile with { PolicyVersion = 1 }));
+                var outcome = await WaitForResultAsync(dispatcher, dispatch, deadline.Token);
+                Assert.Equal(CommandStatus.Applied, outcome.Status);
+                commandId = outcome.Command.CommandId;
+                app.Services.GetRequiredService<PolicyProfiles>().Save(profile);
+            }
+            finally
+            {
+                await agent.Worker.StopAsync(CancellationToken.None);
+            }
+
+            activity = new ActivityEvent { DeviceId = identity.Id, EventType = ActivityEventType.AppStarted, Summary = "Editor" };
+            await using var connection = CreateConnection(app, identity, thumbprint);
+            await connection.StartAsync(deadline.Token);
+            Assert.Equal(1, await SendActivityAsync(connection, activity, deadline.Token));
+            Assert.Equal(1, await SendActivityAsync(connection, activity, deadline.Token));
+        }
+
+        await using var restarted = await StartServerAsync(folder, certificate, TimeProvider.System);
+        var reopenedRegistry = restarted.Services.GetRequiredService<DeviceRegistry>();
+        var reopenedDispatcher = restarted.Services.GetRequiredService<PolicyDispatcher>();
+        Assert.Equal(DeviceConnectionStatus.Offline, Assert.Single(reopenedRegistry.GetDevices()).ConnectionStatus);
+        Assert.Equal(profile.ModeName, reopenedDispatcher.GetDesiredPolicy(identity.Id)!.ModeName);
+        Assert.Equal(CommandStatus.Applied, reopenedDispatcher.GetCommand(commandId)!.Status);
+        Assert.Equal(commandId, Assert.Single(reopenedDispatcher.GetRecentCommands(identity.Id)).Command.CommandId);
+        Assert.Equal(profile.ModeName, Assert.Single(restarted.Services.GetRequiredService<PolicyProfiles>().List()).ModeName);
+
+        await using var reconnected = CreateConnection(restarted, identity, thumbprint);
+        await reconnected.StartAsync(deadline.Token);
+        Assert.True(await reconnected.InvokeAsync<bool>(nameof(ISenkronHub.ConfirmConnectivityAsync), identity.Id, deadline.Token));
+        Assert.Equal(1, await SendActivityAsync(reconnected, activity, deadline.Token));
+        var stored = Assert.Single(reopenedRegistry.GetRecentEvents(identity.Id), evt => evt.EventId == activity.EventId);
+        Assert.NotNull(stored.ReceivedAtUtc);
+    }
+
+    private static async Task<WebApplication> StartServerAsync(TempDirectory folder, X509Certificate2 certificate, TimeProvider clock)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(server =>
+            server.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+        builder.Services.AddSingleton(clock);
+        builder.Services.AddSenkronServer(Path.Combine(folder.Path, "test-server.db"));
+        var app = builder.Build();
+        app.MapSenkronServer();
+        await app.StartAsync();
+        return app;
+    }
+
+    private static string GetServerAddress(WebApplication app) => app.Services.GetRequiredService<IServer>()
+        .Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+    private static HubConnection CreateConnection(WebApplication app, PairingIdentity identity, string thumbprint) =>
+        new HubConnectionBuilder().WithUrl(GetServerAddress(app) + SenkronRoutes.HubPath, options =>
+        {
+            options.AccessTokenProvider = () => Task.FromResult<string?>(identity.Token);
+            options.Headers[SenkronRoutes.DeviceIdHeader] = identity.Id;
+            options.HttpMessageHandlerFactory = _ => TlsCertificatePinning.CreatePinnedHttpMessageHandler(thumbprint);
+        }).Build();
+
+    private static Task<int> SendActivityAsync(HubConnection connection, ActivityEvent activity, CancellationToken token) =>
+        connection.InvokeAsync<int>(nameof(ISenkronHub.SyncEventsAsync), new[] { activity }, token);
+
+    private sealed record PairingIdentity(string Id, string Token);
+
+    private sealed class TestClock : TimeProvider
+    {
+        private long _offset;
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddTicks(Interlocked.Read(ref _offset));
+
+        public void Advance(TimeSpan delta) => Interlocked.Add(ref _offset, delta.Ticks);
     }
 
     private static async Task<TrackedCommand> WaitForResultAsync(PolicyDispatcher dispatcher, PolicyDispatch dispatch,
@@ -118,8 +295,9 @@ public sealed class ManagementServerIntegrationTests
 
     private sealed class TestAgent : IDisposable
     {
-        public TestAgent(string directory)
+        public TestAgent(string directory, TimeProvider? clock = null)
         {
+            clock ??= TimeProvider.System;
             var options = Options.Create(new AgentOptions { DataDirectory = directory, UseSimulatedFirewall = true });
             var identity = new FileAgentIdentityStore(options, NullLogger<FileAgentIdentityStore>.Instance);
             var state = new FileAgentStateStore(options, NullLogger<FileAgentStateStore>.Instance);
@@ -129,9 +307,9 @@ public sealed class ManagementServerIntegrationTests
             Pairing = new PairingClient(identity, NullLogger<PairingClient>.Instance);
             Orchestrator = new PolicyOrchestrator(new SimulatedNetworkPolicyProvider(NullLogger<SimulatedNetworkPolicyProvider>.Instance),
                 new NoOpAppRestrictionProvider(NullLogger<NoOpAppRestrictionProvider>.Instance), state, identity, probe,
-                events, new LoggingTrayNotifier(NullLogger<LoggingTrayNotifier>.Instance), options, TimeProvider.System,
+                events, new LoggingTrayNotifier(NullLogger<LoggingTrayNotifier>.Instance), options, clock,
                 NullLogger<PolicyOrchestrator>.Instance);
-            Worker = new AgentConnectionWorker(identity, Orchestrator, events, options, TimeProvider.System,
+            Worker = new AgentConnectionWorker(identity, Orchestrator, events, options, clock,
                 NullLogger<AgentConnectionWorker>.Instance);
         }
 

@@ -44,6 +44,7 @@ public sealed record PolicyCommand
     public string TargetDeviceId { get; init; } = string.Empty;
     public string? SessionId { get; init; }
     public int PolicyVersion { get; init; }
+    public bool OrderAcrossSessions { get; init; }
     public DateTimeOffset IssuedAtUtc { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CommandValidUntilUtc { get; init; }
     public PolicyState DesiredPolicy { get; init; } = PolicyState.Normal();

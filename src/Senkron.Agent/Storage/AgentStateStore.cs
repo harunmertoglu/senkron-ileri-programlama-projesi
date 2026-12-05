@@ -9,6 +9,7 @@ namespace Senkron.Agent.Storage;
 public sealed record PersistedAgentState
 {
     public PolicyState EffectivePolicy { get; init; } = PolicyState.Normal();
+    public int LastOrderedPolicyVersion { get; init; }
     public bool HasUnverifiedRestrictions { get; init; }
     public DateTimeOffset LastUpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
     public List<string> ClosedSessionIds { get; init; } = new();
