@@ -1,0 +1,14 @@
+<Solution>
+  <Project Path="Senkron.Panel/Senkron.Panel.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/Senkron.Agent/Senkron.Agent.csproj" />
+    <Project Path="src/Senkron.Server/Senkron.Server.csproj" />
+    <Project Path="src/Senkron.Shared/Senkron.Shared.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Senkron.MockServer/Senkron.MockServer.csproj" />
+  </Folder>
+</Solution>
