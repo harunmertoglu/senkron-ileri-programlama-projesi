@@ -28,7 +28,7 @@ public sealed record DeviceReadiness
     public string? ReadinessWarning { get; init; }
 
     public bool IsReadyForExam =>
-        IsRunningAsAdministrator && FirewallApiAvailable;
+        IsRunningAsAdministrator && FirewallApiAvailable && AppLockerAvailable;
 }
 
 public sealed record DeviceHeartbeat
@@ -64,4 +64,6 @@ public sealed record TrayNotification
     public string Title { get; init; } = string.Empty;
     public string Message { get; init; } = string.Empty;
     public int? CountdownSeconds { get; init; }
+    public string? CloseApplication { get; init; }
+    public int? CloseProcessId { get; init; }
 }

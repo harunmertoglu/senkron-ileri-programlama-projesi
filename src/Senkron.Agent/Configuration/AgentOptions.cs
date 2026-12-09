@@ -24,6 +24,12 @@ public sealed class AgentOptions
     /// </summary>
     public bool UseSimulatedFirewall { get; set; }
 
+    // Local administrator opt-in: exact SID of the dedicated standard lab account.
+    public string? AppLockerStudentSid { get; set; }
+    public bool EnableAppLocker { get; set; }
+    public bool AllowWmiFallback { get; set; } = true;
+
+
     public string ResolveDataDirectory()
     {
         if (!string.IsNullOrWhiteSpace(DataDirectory))
