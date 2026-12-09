@@ -16,7 +16,8 @@ function Invoke-Manage([string]$action) {
     & $ps -NoProfile -NonInteractive -File $manage -Action $action -DataDirectory $data -StudentSid $user.SID.Value -Browsers 'chrome.exe,msedge.exe'
     if ($LASTEXITCODE -ne 0) { throw "Manage-AppLocker $action failed." }
 }
-function Test-Launch([string]$path, [bool]$shouldAllow) {
+function Test-Launch([string]$path, [bool]$shouldAllow, [int]$attempts = 1) {
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
     $launched = $false
     try {
         $proc = Start-Process -FilePath $path -Credential $cred -WorkingDirectory $fixtures -PassThru -Wait
@@ -32,8 +33,13 @@ function Test-Launch([string]$path, [bool]$shouldAllow) {
         }
         if (-not $blocked) { throw }
     }
-    if ($launched -ne $shouldAllow) { throw "Unexpected execution result: $path (expected allow=$shouldAllow)." }
-    Write-Host "Actual launch allowed=$launched : $(Split-Path $path -Leaf)"
+    if ($launched -eq $shouldAllow) {
+        Write-Host "Actual launch allowed=$launched : $(Split-Path $path -Leaf)"
+        return
+    }
+    if ($attempt -lt $attempts) { Start-Sleep -Seconds 2; continue }
+    throw "Unexpected execution result: $path (expected allow=$shouldAllow)."
+    }
 }
 try {
     # Never alter a runner with existing rules. Production script repeats this check.
@@ -72,16 +78,28 @@ try {
             Write-Host "Installed browser policy decision: Denied ($path)"
         }
     }
-    Test-Launch $chrome $false
-    Test-Launch $edge $false
+    foreach ($path in @($chrome,$edge,$allowed)) {
+        $decision = @(Get-AppLockerPolicy -Effective | Test-AppLockerPolicy -Path $path -User $user.SID.Value)
+        $expected = if ($path -eq $allowed) { 'Allowed' } else { 'Denied' }
+        Write-Host "Fixture policy decision: $($decision[0].PolicyDecision) ($path)"
+        if ($decision.Count -ne 1 -or $decision[0].PolicyDecision.ToString() -ne $expected) { throw "Unexpected fixture policy decision for $path" }
+    }
+    # Policy conversion/enforcement can lag XML read-back; require actual denial, not just XML.
+    Test-Launch $chrome $false 15
+    Test-Launch $edge $false 5
     Test-Launch $allowed $true
     Invoke-Manage 'Clear'
     $applied = $false
+    Start-Sleep -Seconds 5
     Test-Launch $chrome $true
     Test-Launch $edge $true
     Test-Launch $allowed $true
     if (Test-Path (Join-Path $data 'applocker-journal.json')) { throw 'Recovery journal remains.' }
     Write-Host 'LIVE APPLOCKER: launch deny, unrelated executable allowed, rollback and relaunch verified.'
+} catch {
+    Write-Host 'AppLocker EXE/DLL event diagnostics:'
+    Get-WinEvent -LogName 'Microsoft-Windows-AppLocker/EXE and DLL' -MaxEvents 15 -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, Message | Format-List | Out-Host
+    throw
 } finally {
     if ($applied) { Invoke-Manage 'Clear' }
     if ($created) { Remove-LocalUser -Name $name }
