@@ -1,85 +1,72 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Senkron.Panel.Models;
 
 public partial class Device : ObservableObject
 {
-    [ObservableProperty]
-    private string name = "";
+    public required string Id { get; init; }
+    public required string Name { get; init; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RemainingText))]
     private bool isOnline;
 
     [ObservableProperty]
-    private bool internetOpen = true;
+    private bool? internetOpen;
 
     [ObservableProperty]
     private DateTime? lastSeen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ModeText))]
-    private string activeMode = "Normal";
+    private string modeText = "Durum bekleniyor";
+
+    [ObservableProperty]
+    private string desiredMode = "—";
 
     [ObservableProperty]
     private bool isSelected;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CommandResultText))]
-    private CommandStatus commandResult = CommandStatus.None;
+    private CommandStatus commandResult;
 
-    // Son komut başarısız olduysa nedenini tutar
     [ObservableProperty]
     private string? errorMessage;
 
-    // Mod bitiş saati (sınav için). Boşsa bitiş zamanı yok.
+    public bool HasCurrentTarget { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemainingText))]
-    private DateTime? modeEndsAt;
+    private DateTimeOffset? modeEndsAt;
 
-    // Mod uygulandıktan sonra internet tek başına değiştirildi mi?
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ModeText))]
-    private bool modeModified;
+    public string CommandResultText => Describe(CommandResult);
 
-    public string CommandResultText => CommandResult switch
+    public static string Describe(CommandStatus status) => status switch
     {
-        CommandStatus.NotSent => "Gönderilmedi (panele bağlı değil)",
-        CommandStatus.Sent => "Gönderildi",
+        CommandStatus.PendingConnection => "Bağlantı bekliyor",
+        CommandStatus.Sent => "Yanıt bekleniyor",
         CommandStatus.Applied => "Uygulandı",
+        CommandStatus.PartiallyApplied => "Kısmen uygulandı",
         CommandStatus.Failed => "Başarısız",
         CommandStatus.TimedOut => "Zaman aşımı",
+        CommandStatus.Unverified => "Doğrulanamadı",
+        CommandStatus.Rejected => "Reddedildi",
         _ => ""
     };
 
-    // Tabloda görünen mod yazısı
-    public string ModeText => ModeModified ? $"{ActiveMode} (değiştirilmiş)" : ActiveMode;
-
-    // Tabloda görünen kalan süre yazısı
     public string RemainingText
     {
         get
         {
-            if (ModeEndsAt is not DateTime endsAt)
-            {
+            if (ModeEndsAt is not { } end)
                 return "";
-            }
 
-            TimeSpan left = endsAt - DateTime.Now;
+            var left = end - DateTimeOffset.UtcNow;
+            if (left <= TimeSpan.Zero)
+                return "Süre doldu, cihaz bildirimi bekleniyor";
 
-            if (left > TimeSpan.Zero)
-            {
-                return left.TotalHours >= 1
-                    ? left.ToString(@"h\:mm\:ss")
-                    : left.ToString(@"mm\:ss");
-            }
-
-            // Süre dolmuş. Bağlıysa bilgisayar kendisi normale döner,
-            // bağlı değilse panel bunu doğrulayamaz.
-            return IsOnline ? "" : "Süre doldu (doğrulanamıyor)";
+            return left.TotalHours >= 1 ? left.ToString(@"h\:mm\:ss") : left.ToString(@"mm\:ss");
         }
     }
 
-    // Saat ilerledikçe "kalan süre" yazısını yenilemek için (ViewModel çağırır)
     public void RefreshRemaining() => OnPropertyChanged(nameof(RemainingText));
 }

@@ -23,15 +23,47 @@ public sealed class DeviceRegistry(ServerStore store, TimeProvider clock)
     private string? _pairingCode;
     private DateTimeOffset _pairingExpiresAt;
 
-    public string GeneratePairingCode()
+    public string GeneratePairingCode() => IssuePairingCode().Code;
+
+    public (string Code, DateTimeOffset ExpiresAtUtc) IssuePairingCode()
     {
         lock (_gate)
         {
             // The panel displays only one active code at a time.
             _pairingCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
             _pairingExpiresAt = clock.GetUtcNow().AddMinutes(10);
-            return _pairingCode;
+            return (_pairingCode, _pairingExpiresAt);
         }
+    }
+
+    public bool IsPairingCodeActive(string code)
+    {
+        lock (_gate)
+            return _pairingCode == code && _pairingExpiresAt > clock.GetUtcNow();
+    }
+
+    public void CancelPairingCode()
+    {
+        lock (_gate)
+            _pairingCode = null;
+    }
+
+    public bool RevokeDevice(string deviceId)
+    {
+        Action? abort;
+        lock (_gate)
+        {
+            if (!_devices.TryGetValue(deviceId, out var device))
+                return false;
+
+            store.RevokeDevice(deviceId);
+            _devices.Remove(deviceId);
+            if (device.ConnectionId is { } connectionId)
+                _connections.Remove(connectionId);
+            abort = device.AbortConnection;
+        }
+        abort?.Invoke();
+        return true;
     }
 
     public IReadOnlyList<DeviceSnapshot> GetDevices()
@@ -69,7 +101,7 @@ public sealed class DeviceRegistry(ServerStore store, TimeProvider clock)
         }
     }
 
-    internal bool Connect(string deviceId, string token, string connectionId)
+    internal bool Connect(string deviceId, string token, string connectionId, Action abortConnection)
     {
         lock (_gate)
         {
@@ -81,6 +113,7 @@ public sealed class DeviceRegistry(ServerStore store, TimeProvider clock)
                 _connections.Remove(oldConnection);
 
             device.ConnectionId = connectionId;
+            device.AbortConnection = abortConnection;
             device.LastSeenUtc = clock.GetUtcNow();
             _connections[connectionId] = deviceId;
             return true;
@@ -96,6 +129,7 @@ public sealed class DeviceRegistry(ServerStore store, TimeProvider clock)
 
             var device = _devices[deviceId];
             device.ConnectionId = null;
+            device.AbortConnection = null;
             device.LastSeenUtc = clock.GetUtcNow();
         }
     }
@@ -134,6 +168,9 @@ public sealed class DeviceRegistry(ServerStore store, TimeProvider clock)
 
     public IReadOnlyList<ActivityEvent> GetRecentEvents(string deviceId, int limit = 100) => store.ReadEvents(deviceId, limit);
 
+    public IReadOnlyList<(string MachineName, ActivityEvent Event)> GetRecentActivity(int limit = 100) =>
+        store.ReadRecentActivity(limit);
+
     internal bool TryRecordEvents(string connectionId, IReadOnlyList<ActivityEvent> events)
     {
         lock (_gate)
@@ -157,6 +194,7 @@ public sealed class DeviceRegistry(ServerStore store, TimeProvider clock)
         public string MachineName { get; } = machineName;
         public byte[] TokenHash { get; } = tokenHash;
         public string? ConnectionId { get; set; }
+        public Action? AbortConnection { get; set; }
         public DateTimeOffset LastSeenUtc { get; set; } = pairedAtUtc;
         public DeviceHeartbeat? LastHeartbeat { get; set; }
     }

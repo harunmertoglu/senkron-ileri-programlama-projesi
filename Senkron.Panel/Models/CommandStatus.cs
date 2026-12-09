@@ -1,11 +1,14 @@
-﻿namespace Senkron.Panel.Models;
+namespace Senkron.Panel.Models;
 
 public enum CommandStatus
 {
     None,
-    NotSent,
+    PendingConnection,
     Sent,
     Applied,
+    PartiallyApplied,
     Failed,
-    TimedOut
+    TimedOut,
+    Unverified,
+    Rejected
 }

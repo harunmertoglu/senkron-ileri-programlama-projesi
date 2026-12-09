@@ -25,7 +25,9 @@ public partial class LoginViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(LoginButtonText))]
     private bool isBusy;
 
-    public string LoginButtonText => IsBusy ? "Giriş yapılıyor..." : "Giriş Yap";
+    public string LoginButtonText => IsBusy ? "Giriş yapılıyor..." : _passwordConfigured ? "Giriş Yap" : "Parolayı Oluştur";
+    public string PasswordPrompt => _passwordConfigured ? "Yönetim paneli parolası" : "İlk kullanımda en az 12 karakterli bir parola belirleyin.";
+    private bool _passwordConfigured;
 
     // security: giriş kontrolünü yapacak hizmet
     // onSuccess: giriş başarılı olunca çalışacak iş
@@ -33,6 +35,7 @@ public partial class LoginViewModel : ObservableObject
     {
         _security = security;
         _onSuccess = onSuccess;
+        _passwordConfigured = security.IsPasswordConfigured;
     }
 
     private bool CanLogin() => !IsBusy && Password.Length > 0;
@@ -52,6 +55,8 @@ public partial class LoginViewModel : ObservableObject
 
             if (result.Success)
             {
+                _passwordConfigured = true;
+                OnPropertyChanged(nameof(PasswordPrompt));
                 _onSuccess();
             }
             else
@@ -62,7 +67,7 @@ public partial class LoginViewModel : ObservableObject
         catch (Exception)
         {
             ClearPassword();
-            ErrorText = "Giriş sırasında bir hata oluştu. Sunucuya ulaşılamıyor olabilir.";
+            ErrorText = "Giriş tamamlanamadı.";
         }
         finally
         {

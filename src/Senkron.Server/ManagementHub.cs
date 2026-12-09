@@ -16,7 +16,7 @@ public sealed class ManagementHub(DeviceRegistry devices, PolicyDispatcher dispa
             || !AuthenticationHeaderValue.TryParse(request.Headers.Authorization.ToString(), out var authorization)
             || !string.Equals(authorization.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase)
             || authorization.Parameter is not { } token
-            || !devices.Connect(deviceId.ToString(), token, Context.ConnectionId))
+            || !devices.Connect(deviceId.ToString(), token, Context.ConnectionId, Context.Abort))
         {
             Context.Abort();
             return Task.CompletedTask;

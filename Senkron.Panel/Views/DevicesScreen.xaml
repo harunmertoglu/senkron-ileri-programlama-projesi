@@ -37,7 +37,7 @@
             <Button Content="İnterneti Aç"
                     Command="{Binding OpenInternetCommand}"
                     Width="100" Margin="10,0,0,0"/>
-            <Button Content="{Binding RetryButtonText}"
+            <Button Content="Hatalıları Yeniden Dene"
                     Command="{Binding RetryFailedCommand}"
                     Width="200" Margin="30,0,0,0"/>
         </StackPanel>
@@ -50,11 +50,9 @@
                       DisplayMemberPath="Name"
                       Width="120"/>
 
-            <!-- Süre kutusu yalnızca süre isteyen modda (Sınav) görünür -->
-            <StackPanel Orientation="Horizontal"
-                        Visibility="{Binding IsEndTimeVisible, Converter={StaticResource BoolToVis}}">
+            <StackPanel Orientation="Horizontal">
                 <TextBlock Text="Süre (dk):" VerticalAlignment="Center" Margin="20,0,8,0"/>
-                <TextBox Text="{Binding ExamMinutes, UpdateSourceTrigger=PropertyChanged}"
+                <TextBox Text="{Binding ExamMinutes, UpdateSourceTrigger=PropertyChanged, FallbackValue=40}"
                          Width="50"/>
                 <TextBlock Text="{Binding EndTimePreview}"
                            VerticalAlignment="Center"
@@ -135,7 +133,7 @@
                             <Grid Background="Transparent" HorizontalAlignment="Center">
                                 <Grid.Style>
                                     <Style TargetType="Grid">
-                                        <Setter Property="ToolTip" Value="Öğrenci bilgisayarından doğrulanmış durum"/>
+                                        <Setter Property="ToolTip" Value="Öğrenci bilgisayarının bildirdiği internet durumu"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsOnline}" Value="False">
                                                 <Setter Property="Opacity" Value="0.4"/>
@@ -144,7 +142,7 @@
                                         </Style.Triggers>
                                     </Style>
                                 </Grid.Style>
-                                <CheckBox IsChecked="{Binding InternetOpen, Mode=OneWay}"
+                                <CheckBox IsChecked="{Binding InternetOpen, Mode=OneWay}" IsThreeState="True"
                                           IsHitTestVisible="False"
                                           Focusable="False"
                                           HorizontalAlignment="Center"
@@ -158,19 +156,8 @@
                                     Binding="{Binding LastSeen, StringFormat=HH:mm:ss}"
                                     Width="100"/>
 
-                <!-- Mod: değiştirilmişse turuncu -->
-                <DataGridTextColumn Header="Mod" Binding="{Binding ModeText, Mode=OneWay}" Width="150">
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ModeModified}" Value="True">
-                                    <Setter Property="Foreground" Value="#EF6C00"/>
-                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
+                <DataGridTextColumn Header="Hedef politika" Binding="{Binding DesiredMode, Mode=OneWay}" Width="190"/>
+                <DataGridTextColumn Header="Cihaz durumu" Binding="{Binding ModeText, Mode=OneWay}" Width="150"/>
 
                 <DataGridTextColumn Header="Kalan süre"
                                     Binding="{Binding RemainingText, Mode=OneWay}"

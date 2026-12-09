@@ -10,9 +10,6 @@ public partial class ModesViewModel : ObservableObject
     // Ortak mod defteri (Cihazlar ekranıyla aynı nesne)
     private readonly ModeCatalog _catalog;
 
-    // Ortak olay defteri
-    private readonly ActivityLog _log;
-
     // Soldaki mod listesi
     public ObservableCollection<ModeDefinition> Modes => _catalog.Modes;
 
@@ -58,9 +55,7 @@ public partial class ModesViewModel : ObservableObject
                 return "";
             }
 
-            return SelectedMode.NeedsEndTime
-                ? "Bu mod bir bitiş zamanıyla çalışır. Süre dolunca bilgisayar kendiliğinden Normal moda döner. Bu ayar değiştirilemez."
-                : "Bu mod bitiş zamanı istemez.";
+            return "Sınav modu ve tüm kısıtlamalar süreyle uygulanır. Süre dolunca öğrenci cihazı Normal moda döner.";
         }
     }
 
@@ -86,7 +81,7 @@ public partial class ModesViewModel : ObservableObject
     public string PreviewText =>
         SelectedMode == null
             ? ""
-            : ModeDefinition.BuildSummary(DraftInternetOpen, DraftApps, SelectedMode.NeedsEndTime);
+            : ModeDefinition.BuildSummary(DraftInternetOpen, DraftApps, SelectedMode.CreateProfile().ModeType == Senkron.Shared.Enums.PolicyModeType.Exam || !DraftInternetOpen || DraftApps.Count > 0);
 
     // Taslakta hiçbir kısıtlama kalmıyorsa uyarı
     public string WarningText
@@ -104,10 +99,9 @@ public partial class ModesViewModel : ObservableObject
         }
     }
 
-    public ModesViewModel(ModeCatalog catalog, ActivityLog log)
+    public ModesViewModel(ModeCatalog catalog)
     {
         _catalog = catalog;
-        _log = log;
 
         // Taslak listesi değişince (ekle/kaldır) durumu yenile
         DraftApps.CollectionChanged += (_, _) => RefreshChangeState();
@@ -200,23 +194,24 @@ public partial class ModesViewModel : ObservableObject
 
     private bool CanSave() => HasChanges;
 
-    // Taslağı gerçek moda işler.
-    // Gerçek projede burada ayar sunucuya gönderilecek ve veritabanına yazılacak.
     [RelayCommand(CanExecute = nameof(CanSave))]
     private void Save()
     {
         var mode = SelectedMode!;
 
-        mode.InternetOpen = DraftInternetOpen;
-        mode.BlockedApps = DraftApps.ToList();
-
-        // Yönetim işlemi olarak geçmişe yaz
-        _log.Add(ActivityLog.PanelName, ActivityCategory.Command,
-                 $"Mod ayarı kaydedildi: {mode.Name} ({mode.Summary})");
-
-        StatusText = $"Kaydedildi ({DateTime.Now:HH:mm:ss}). Yeni ayarlar bundan sonra uygulanan komutlarda geçerli olur; zaten çalışan bilgisayarlar etkilenmez.";
-
-        RefreshChangeState();
+        try
+        {
+            var apps = DraftApps.ToList();
+            _catalog.Save(mode, DraftInternetOpen, apps);
+            mode.InternetOpen = DraftInternetOpen;
+            mode.BlockedApps = apps;
+            RefreshChangeState();
+            StatusText = "Kaydedildi. Yeni ayarlar bir sonraki mod komutunda uygulanır.";
+        }
+        catch (Exception)
+        {
+            StatusText = "Mod kaydedilemedi. Düzenlemeniz korunuyor.";
+        }
     }
 
     private bool CanCancel() => HasChanges;

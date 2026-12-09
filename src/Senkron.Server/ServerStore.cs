@@ -7,6 +7,8 @@ namespace Senkron.Server;
 
 internal sealed record StoredDevice(string DeviceId, string MachineName, byte[] TokenHash, DateTimeOffset PairedAtUtc);
 
+internal sealed record StoredPassword(byte[] Salt, byte[] Hash, int Iterations);
+
 public sealed class ServerStore
 {
     private readonly string _connectionString;
@@ -28,6 +30,13 @@ public sealed class ServerStore
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash BLOB NOT NULL, paired_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS revoked_devices (
+                device_id TEXT PRIMARY KEY REFERENCES devices(id)
+            );
+            CREATE TABLE IF NOT EXISTS panel_password (
+                id INTEGER PRIMARY KEY CHECK (id = 1), salt BLOB NOT NULL,
+                hash BLOB NOT NULL, iterations INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS target_policies (
                 device_id TEXT PRIMARY KEY REFERENCES devices(id), version INTEGER NOT NULL, policy TEXT NOT NULL
@@ -51,7 +60,10 @@ public sealed class ServerStore
     internal IReadOnlyList<StoredDevice> ReadDevices()
     {
         using var db = Open();
-        using var query = Command(db, null, "SELECT id, name, token_hash, paired_at FROM devices");
+        using var query = Command(db, null, """
+            SELECT id, name, token_hash, paired_at FROM devices
+            WHERE id NOT IN (SELECT device_id FROM revoked_devices)
+            """);
         using var rows = query.ExecuteReader();
         var devices = new List<StoredDevice>();
         while (rows.Read())
@@ -71,6 +83,37 @@ public sealed class ServerStore
         insert.ExecuteNonQuery();
     }
 
+    internal void RevokeDevice(string deviceId)
+    {
+        using var db = Open();
+        using var transaction = db.BeginTransaction();
+        using var revoke = Command(db, transaction,
+            "INSERT OR IGNORE INTO revoked_devices (device_id) VALUES ($device)", ("$device", deviceId));
+        revoke.ExecuteNonQuery();
+        using var clearTarget = Command(db, transaction,
+            "DELETE FROM target_policies WHERE device_id = $device", ("$device", deviceId));
+        clearTarget.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    internal StoredPassword? ReadPanelPassword()
+    {
+        using var db = Open();
+        using var query = Command(db, null, "SELECT salt, hash, iterations FROM panel_password WHERE id = 1");
+        using var row = query.ExecuteReader();
+        return row.Read() ? new((byte[])row.GetValue(0), (byte[])row.GetValue(1), row.GetInt32(2)) : null;
+    }
+
+    internal bool TrySetPanelPassword(StoredPassword password)
+    {
+        using var db = Open();
+        using var insert = Command(db, null, """
+            INSERT INTO panel_password (id, salt, hash, iterations) VALUES (1, $salt, $hash, $iterations)
+            ON CONFLICT (id) DO NOTHING
+            """, ("$salt", password.Salt), ("$hash", password.Hash), ("$iterations", password.Iterations));
+        return insert.ExecuteNonQuery() == 1;
+    }
+
     internal void SaveTargets(IReadOnlyList<string> devices, PolicyState policy)
     {
         using var db = Open();
@@ -79,7 +122,8 @@ public sealed class ServerStore
         foreach (var id in devices)
         {
             using var upsert = Command(db, transaction, """
-                INSERT INTO target_policies VALUES ($id, $version, $policy)
+                INSERT INTO target_policies
+                SELECT $id, $version, $policy WHERE NOT EXISTS (SELECT 1 FROM revoked_devices WHERE device_id = $id)
                 ON CONFLICT(device_id) DO UPDATE SET version = excluded.version, policy = excluded.policy
                 WHERE excluded.version > target_policies.version OR excluded.policy = target_policies.policy
                 """, ("$id", id), ("$version", policy.PolicyVersion), ("$policy", payload));
@@ -160,6 +204,57 @@ public sealed class ServerStore
             SELECT event FROM activity_events WHERE device_id = $device ORDER BY rowid DESC LIMIT $limit
             """, ("$device", deviceId), ("$limit", Math.Clamp(limit, 1, 500)));
         return ReadPayloads<ActivityEvent>(query);
+    }
+
+    internal IReadOnlyList<(string MachineName, ActivityEvent Event)> ReadRecentActivity(int limit)
+    {
+        using var db = Open();
+        using var query = Command(db, null, """
+            SELECT devices.name, activity_events.event
+            FROM activity_events JOIN devices ON devices.id = activity_events.device_id
+            ORDER BY activity_events.rowid DESC LIMIT $limit
+            """, ("$limit", Math.Clamp(limit, 1, 5000)));
+        using var rows = query.ExecuteReader();
+        var events = new List<(string, ActivityEvent)>();
+        while (rows.Read())
+            events.Add((rows.GetString(0), Deserialize<ActivityEvent>(rows.GetString(1))));
+        return events;
+    }
+
+    internal IReadOnlyList<(string MachineName, TrackedCommand Command)> ReadRecentCommandActivity(int limit)
+    {
+        using var db = Open();
+        using var query = Command(db, null, """
+            SELECT commands.command, commands.status, commands.result, devices.name
+            FROM commands JOIN devices ON devices.id = commands.device_id
+            ORDER BY commands.rowid DESC LIMIT $limit
+            """, ("$limit", Math.Clamp(limit, 1, 5000)));
+        using var rows = query.ExecuteReader();
+        var commands = new List<(string, TrackedCommand)>();
+        while (rows.Read())
+            commands.Add((rows.GetString(3), ReadTrackedCommand(rows)));
+        return commands;
+    }
+
+    internal IReadOnlyDictionary<string, (PolicyState? Target, TrackedCommand? LatestCommand)> ReadDevicePolicies()
+    {
+        using var db = Open();
+        using var query = Command(db, null, """
+            SELECT latest.command, latest.status, latest.result, devices.id, target.policy
+            FROM devices
+            LEFT JOIN target_policies AS target ON target.device_id = devices.id
+            LEFT JOIN commands AS latest ON latest.rowid = (
+                SELECT rowid FROM commands WHERE device_id = devices.id ORDER BY rowid DESC LIMIT 1
+            )
+            WHERE devices.id NOT IN (SELECT device_id FROM revoked_devices)
+            """);
+        using var rows = query.ExecuteReader();
+        var policies = new Dictionary<string, (PolicyState?, TrackedCommand?)>(StringComparer.Ordinal);
+        while (rows.Read())
+            policies.Add(rows.GetString(3), (
+                rows.IsDBNull(4) ? null : Deserialize<PolicyState>(rows.GetString(4)),
+                rows.IsDBNull(0) ? null : ReadTrackedCommand(rows)));
+        return policies;
     }
 
     internal void SaveProfile(PolicyState policy)

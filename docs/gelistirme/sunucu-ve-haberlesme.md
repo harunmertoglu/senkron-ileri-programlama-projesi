@@ -43,4 +43,12 @@ Yeni bir politika uygularken seçili cihazlar için `GetLatestPolicyVersion(devi
 dotnet test Senkron.slnx --filter FullyQualifiedName~ManagementServerIntegrationTests
 ```
 
-Testler yerel HTTPS sunucusu ve geçici SQLite dosyası kullanır. Eşleştirme, tekli/toplu komut, yeniden bağlantıda güncel politika, süresi dolan quiz, normal moda dönüş ve yeniden başlatma sonrası kalıcılık doğrulanır. Ağ politikası sağlayıcısı simülasyon modunda çalışır. WPF paneli, kendi sürecindeki HTTPS sunucusuna `AddSenkronServer()` ve `MapSenkronServer()` kayıtlarını ekler.
+Testler yerel HTTPS sunucusu ve geçici SQLite dosyası kullanır. Eşleştirme, tekli/toplu komut, quiz süresi, yeniden bağlantı, eşleştirme iptali ve yeniden başlatma sonrası kalıcılık doğrulanır. Ağ politikası sağlayıcısı simülasyon modunda çalışır.
+
+## Öğretmen panelini başlatma
+
+Windows ve .NET 10 SDK ile depo kökünde `dotnet run --project Senkron.Panel/Senkron.Panel.csproj` çalıştırın. Panel, Kestrel'i kendi sürecinde başlatır. İlk açılışta en az 12 karakterli panel parolasını belirleyin. Parola SQLite'ta rastgele salt ile PBKDF2-SHA256 özeti olarak saklanır.
+
+Varsayılan adres `https://127.0.0.1:5443`. İki Windows bilgisayarıyla prova için paneli başlatmadan önce PowerShell'de `$env:SENKRON_BIND_ADDRESS = "192.168.1.10"` ayarına öğretmen bilgisayarının laboratuvar IP'sini yazın ve yerel ağdan TCP 5443 erişimini sağlayın. **Cihaz Ekle** ekranındaki adres ve SHA-256 sertifika parmak izini Agent'ın `--pair --server ... --code ... --thumbprint ...` komutunda kullanın. Her cihaz için ayrı kod üretin. Panelin TLS sertifikası Windows kullanıcısının kişisel sertifika deposunda saklanır. Aynı Windows hesabı, veritabanı, adres ve sertifika ile yeniden başlatıldığında cihazlar yeniden bağlanabilir. Adres veya sertifika değişirse cihazları tekrar eşleştirin.
+
+**Cihazlar** ekranında hedef politikayı, cihazın bildirdiği durumu ve son komut sonucunu ayrı sütunlarda izleyin. Çevrimdışı bir cihaza kaydedilen hedef, cihaz tekrar bağlandığında ve süre hâlâ geçerliyse iletilir. Sınav modu ve kısıtlama içeren politikalar için süre girilir. Normal modu uygulayarak sınavı erken bitirin. **Modlar** ekranındaki kayıtlar SQLite'a yazılır. **Etkinlik Geçmişi** son 500 Agent olayı ve 500 yönetim komutunu gösterir. Eşleştirme iptali cihazın bağlantısını ve kimliğini kaldırır. Etkin kısıtlamalar cihazdaki bitiş saatine kadar sürebilir.

@@ -14,15 +14,12 @@ public partial class PairingViewModel : ObservableObject
 {
     private readonly ISecurityService _security;
     private readonly ObservableCollection<Device> _devices;
-    private readonly ActivityLog _log;
     private readonly DispatcherTimer _timer;
 
-    // Üretilen en yüksek cihaz numarası (yeni cihaz bir sonrakini alır)
-    private int _lastDeviceNumber;
-
     // Kodun bilgileri
-    private DateTime _codeExpiresAt;
-    private bool _codeUsed;
+    private DateTimeOffset _codeExpiresAt;
+    public string ServerUrl { get; }
+    public string CertificateFingerprint { get; }
 
     // Sağdaki eşleştirilmiş cihaz listesinin AYRI vitrini
     public ICollectionView PairedView { get; }
@@ -35,7 +32,7 @@ public partial class PairingViewModel : ObservableObject
 
     // Kod şu an kullanılabilir mi? (üretildi, kullanılmadı, süresi dolmadı)
     public bool IsCodeActive =>
-        CurrentCode != null && !_codeUsed && DateTime.Now < _codeExpiresAt;
+        CurrentCode is { } code && _security.IsPairingCodeActive(code);
 
     public string CodeStatusText
     {
@@ -46,17 +43,15 @@ public partial class PairingViewModel : ObservableObject
                 return "Henüz kod üretilmedi.";
             }
 
-            if (_codeUsed)
-            {
-                return "Bu kod kullanıldı. Her kod yalnızca bir kez kullanılabilir.";
-            }
-
-            TimeSpan left = _codeExpiresAt - DateTime.Now;
+            TimeSpan left = _codeExpiresAt - DateTimeOffset.UtcNow;
 
             if (left <= TimeSpan.Zero)
             {
                 return "Kodun süresi doldu. Yeni bir kod üretin.";
             }
+
+            if (!IsCodeActive)
+                return "Bu kod kullanıldı veya iptal edildi. Yeni bir kod üretin.";
 
             return $"Geçerli. Kalan süre: {left.ToString(@"mm\:ss")}";
         }
@@ -89,31 +84,22 @@ public partial class PairingViewModel : ObservableObject
     // "Emin misiniz?" kutusu açık mı?
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(AskRevokeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmRevokeCommand))]
     private bool isConfirmingRevoke;
 
     public string RevokeQuestion =>
         SelectedPairedDevice == null
             ? ""
-            : $"{SelectedPairedDevice.Name} için eşleştirme iptal edilsin mi? Bu bilgisayar panele bir daha bağlanamaz; tekrar kullanmak için yeniden eşleştirmek gerekir.";
+            : $"{SelectedPairedDevice.Name} için eşleştirme iptal edilsin mi? Bu bilgisayar panele bir daha bağlanamaz; tekrar kullanmak için yeniden eşleştirmek gerekir. Etkin kısıtlamalar cihazdaki bitiş saatine kadar sürebilir.";
 
     public PairingViewModel(ISecurityService security,
                             ObservableCollection<Device> devices,
-                            ActivityLog log)
+                            string serverUrl, string certificateFingerprint)
     {
         _security = security;
         _devices = devices;
-        _log = log;
-
-        // Mevcut en yüksek numarayı bul (PC-90 -> 90)
-        foreach (var device in _devices)
-        {
-            if (device.Name.StartsWith("PC-")
-                && int.TryParse(device.Name.Substring(3), out int number)
-                && number > _lastDeviceNumber)
-            {
-                _lastDeviceNumber = number;
-            }
-        }
+        ServerUrl = serverUrl;
+        CertificateFingerprint = certificateFingerprint;
 
         // AYRI vitrin: Cihazlar ekranının filtresiyle karışmasın
         PairedView = new CollectionViewSource { Source = _devices }.View;
@@ -171,29 +157,23 @@ public partial class PairingViewModel : ObservableObject
         OnPropertyChanged(nameof(CodeStatusText));
 
         CopyCodeCommand.NotifyCanExecuteChanged();
-        SimulateDeviceUseCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanGenerateCode() => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanGenerateCode))]
-    private async Task GenerateCodeAsync()
+    private void GenerateCode()
     {
         IsBusy = true;
         StatusText = "";
 
         try
         {
-            var result = await _security.CreatePairingCodeAsync();
+            var result = _security.CreatePairingCode();
 
             // Yeni kod gelince eski kod geçersiz olur
             CurrentCode = result.Code;
-            _codeExpiresAt = result.ExpiresAt;
-            _codeUsed = false;
-
-            // Kodun KENDİSİ geçmişe yazılmaz, yalnızca "üretildi" bilgisi yazılır
-            _log.Add(ActivityLog.PanelName, ActivityCategory.Command,
-                     "Eşleştirme kodu üretildi");
+            _codeExpiresAt = result.ExpiresAtUtc;
 
             RefreshCodeState();
         }
@@ -223,36 +203,6 @@ public partial class PairingViewModel : ObservableObject
         }
     }
 
-    // ---------- TEST ARACI (sunucu gelince kalkacak) ----------
-
-    // Gerçekte öğrenci bilgisayarı kodu girince sunucu panele "cihaz eşleşti" der.
-    // Burada bunu elle taklit ediyoruz.
-    private bool CanSimulateDeviceUse() => IsCodeActive;
-
-    [RelayCommand(CanExecute = nameof(CanSimulateDeviceUse))]
-    private void SimulateDeviceUse()
-    {
-        _lastDeviceNumber++;
-        string name = $"PC-{_lastDeviceNumber:00}";
-
-        _devices.Add(new Device
-        {
-            Name = name,
-            IsOnline = true,
-            InternetOpen = true,
-            LastSeen = DateTime.Now,
-            ActiveMode = "Normal"
-        });
-
-        // Kod bir kez kullanıldı, artık geçersiz
-        _codeUsed = true;
-
-        _log.Add(name, ActivityCategory.Connection, "Cihaz eşleşti ve panele bağlandı");
-
-        StatusText = $"{name} eşleşti ve Cihazlar listesine eklendi.";
-        RefreshCodeState();
-    }
-
     // ---------- EŞLEŞTİRMEYİ İPTAL ETME ----------
 
     private bool CanAskRevoke() =>
@@ -272,7 +222,7 @@ public partial class PairingViewModel : ObservableObject
         IsConfirmingRevoke = false;
     }
 
-    private bool CanConfirmRevoke() => !IsBusy && SelectedPairedDevice != null;
+    private bool CanConfirmRevoke() => !IsBusy && IsConfirmingRevoke && SelectedPairedDevice != null;
 
     // 2. adım: "Evet, iptal et"
     [RelayCommand(CanExecute = nameof(CanConfirmRevoke))]
@@ -289,14 +239,11 @@ public partial class PairingViewModel : ObservableObject
 
         try
         {
-            bool ok = await _security.RevokeDeviceAsync(device.Name);
+            bool ok = await _security.RevokeDeviceAsync(device.Id);
 
             if (ok)
             {
                 _devices.Remove(device);
-
-                _log.Add(device.Name, ActivityCategory.Command,
-                         "Cihaz kimliği panelden iptal edildi");
 
                 StatusText = $"{device.Name} için eşleştirme iptal edildi ve cihaz listeden kaldırıldı.";
             }
@@ -322,7 +269,7 @@ public partial class PairingViewModel : ObservableObject
     public void Reset()
     {
         CurrentCode = null;
-        _codeUsed = false;
+        _security.CancelPairingCode();
 
         StatusText = "";
         SearchText = "";

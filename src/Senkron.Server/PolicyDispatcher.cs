@@ -71,6 +71,20 @@ public sealed class PolicyDispatcher(
     public IReadOnlyList<TrackedCommand> GetRecentCommands(string deviceId, int limit = 100) =>
         store.ReadRecentCommands(deviceId, limit).Select(ResolveStatus).ToArray();
 
+    public IReadOnlyList<(string MachineName, TrackedCommand Command)> GetRecentCommandActivity(int limit = 100) =>
+        store.ReadRecentCommandActivity(limit).Select(item => (item.MachineName, ResolveStatus(item.Command))).ToArray();
+
+    public IReadOnlyDictionary<string, (PolicyState? Target, TrackedCommand? LatestCommand)> GetDevicePolicies()
+    {
+        var now = clock.GetUtcNow();
+        return store.ReadDevicePolicies().ToDictionary(
+            item => item.Key,
+            item => (
+                item.Value.Target?.ExpiresAtUtc <= now ? null : item.Value.Target,
+                item.Value.LatestCommand is { } command ? ResolveStatus(command) : null),
+            StringComparer.Ordinal);
+    }
+
     public PolicyState? GetDesiredPolicy(string deviceId)
     {
         var policy = store.ReadTarget(deviceId);
