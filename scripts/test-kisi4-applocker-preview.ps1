@@ -33,3 +33,5 @@ try {
 if ($invalidExit -eq 0) { throw 'Unexpected app was accepted.' }
 if ($invalidSidExit -eq 0) { throw 'Broad SID was accepted.' }
 Write-Host 'AppLocker preview assertions passed. No policy was installed.'
+# Expected negative subprocesses set LASTEXITCODE; explicitly return successful assertions.
+exit 0
