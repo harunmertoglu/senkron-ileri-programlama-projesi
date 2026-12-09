@@ -1,0 +1,151 @@
+﻿<UserControl x:Class="Senkron.Panel.Views.PairingScreen"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
+
+    <Grid Margin="15">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="430"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- SOL: yeni cihaz ekle -->
+        <ScrollViewer Grid.Column="0" Margin="0,0,25,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="Cihaz Ekle" FontSize="24" Margin="0,0,0,10"/>
+
+                <TextBlock TextWrapping="Wrap" Margin="0,0,0,15"
+                           Text="Yeni bir öğrenci bilgisayarını eşleştirmek için bir kod üretin ve öğrenci bilgisayarındaki Senkron hizmetinin kurulumunda girin. Kod kısa süre geçerlidir ve yalnızca bir kez kullanılabilir. Yeni kod üretirseniz eski kod geçersiz olur."/>
+
+                <Button Content="Yeni Kod Üret"
+                        Command="{Binding GenerateCodeCommand}"
+                        Width="140" Height="32"
+                        HorizontalAlignment="Left"/>
+
+                <!-- Kod kutusu: kod üretildiyse görünür -->
+                <Border Visibility="{Binding HasCode, Converter={StaticResource BoolToVis}}"
+                        Margin="0,15,0,0"
+                        Padding="15"
+                        Background="#FAFAFA"
+                        BorderBrush="#BDBDBD"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="{Binding CurrentCode}"
+                                   FontFamily="Consolas"
+                                   FontSize="38"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#1565C0"/>
+                                    <Style.Triggers>
+                                        <!-- Kod kullanıldıysa ya da süresi dolduysa: gri ve üstü çizili -->
+                                        <DataTrigger Binding="{Binding IsCodeActive}" Value="False">
+                                            <Setter Property="Foreground" Value="Gray"/>
+                                            <Setter Property="TextDecorations" Value="Strikethrough"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <TextBlock Text="{Binding CodeStatusText}"
+                                   HorizontalAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,8,0,0"/>
+
+                        <Button Content="Kodu Kopyala"
+                                Command="{Binding CopyCodeCommand}"
+                                Width="120"
+                                Margin="0,12,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="Sunucu adresi" Margin="0,15,0,3"/>
+                <TextBox Text="{Binding ServerUrl, Mode=OneWay}" IsReadOnly="True"/>
+                <TextBlock Text="TLS parmak izi (SHA-256)" Margin="0,10,0,3"/>
+                <TextBox Text="{Binding CertificateFingerprint, Mode=OneWay}"
+                         IsReadOnly="True" TextWrapping="Wrap"/>
+
+                <TextBlock Text="{Binding StatusText}"
+                           TextWrapping="Wrap"
+                           FontWeight="SemiBold"
+                           Margin="0,15,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- SAĞ: eşleştirilmiş cihazlar -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Text="Eşleştirilmiş Cihazlar" FontSize="24" Margin="0,0,0,10"/>
+
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+                <TextBlock Text="Ara:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Width="180"/>
+                <TextBlock Text="{Binding PairedCountText}"
+                           VerticalAlignment="Center"
+                           FontWeight="Bold"
+                           Margin="25,0,0,0"/>
+            </StackPanel>
+
+            <DataGrid Grid.Row="2"
+                      ItemsSource="{Binding PairedView}"
+                      SelectedItem="{Binding SelectedPairedDevice}"
+                      SelectionMode="Single"
+                      AutoGenerateColumns="False"
+                      IsReadOnly="True">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Bilgisayar"
+                                        Binding="{Binding Name, Mode=OneWay}"
+                                        Width="*"/>
+                    <DataGridCheckBoxColumn Header="Panele bağlı"
+                                            Binding="{Binding IsOnline, Mode=OneWay}"/>
+                    <DataGridTextColumn Header="Son iletişim"
+                                        Binding="{Binding LastSeen, StringFormat=HH:mm:ss, Mode=OneWay}"
+                                        Width="120"/>
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <Button Grid.Row="3"
+                    Content="Eşleştirmeyi İptal Et"
+                    Command="{Binding AskRevokeCommand}"
+                    Foreground="#C62828"
+                    FontWeight="SemiBold"
+                    Width="170" Height="32"
+                    HorizontalAlignment="Left"
+                    Margin="0,10,0,0"/>
+
+            <!-- Onay kutusu: yalnızca iptal sorulurken görünür -->
+            <Border Grid.Row="4"
+                    Visibility="{Binding IsConfirmingRevoke, Converter={StaticResource BoolToVis}}"
+                    Margin="0,10,0,0"
+                    Padding="12"
+                    Background="#FFEBEE"
+                    BorderBrush="#C62828"
+                    BorderThickness="1">
+                <StackPanel>
+                    <TextBlock Text="{Binding RevokeQuestion}" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="Evet, iptal et"
+                                Command="{Binding ConfirmRevokeCommand}"
+                                Width="110"/>
+                        <Button Content="Vazgeç"
+                                Command="{Binding CancelRevokeCommand}"
+                                Width="90" Margin="10,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
