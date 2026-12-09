@@ -14,6 +14,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
 {
     // Deliberately limited to the two approved prototype targets.
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe" };
+    private static readonly HashSet<string> ObservedNames = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe", "code.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "dotnet.exe", "notepad.exe" };
     private readonly SemaphoreSlim _gate = new(1, 1);
     private HashSet<string> _blocked = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<ObservedProcess> _warned = new();
@@ -39,8 +40,12 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         {
             using (p)
             {
-                if (p["Name"] is not string name) continue;
-                using var owner = p.InvokeMethod("GetOwnerSid", null, null);
+                if (p["Name"] is not string name || !ObservedNames.Contains(name)) continue;
+                // A process can exit between the query and the ownership call.
+                ManagementBaseObject? owner;
+                try { owner = p.InvokeMethod("GetOwnerSid", null, null); }
+                catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound) { continue; }
+                using var owned = owner;
                 if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
                     !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
                 list.Add(new(Convert.ToInt32(p["ProcessId"]), Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), Convert.ToString(p["CreationDate"]) ?? ""));
@@ -56,7 +61,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
             available = (await _appLocker.RunAsync("Check", Array.Empty<string>(), ct)).Success;
         try { ct.ThrowIfCancellationRequested(); _ = Snapshot(); return (available, true); }
         catch (Exception ex) when (ex is not OperationCanceledException)
-        { logger.LogWarning(ex, "WMI unavailable"); return (available, false); }
+        { logger.LogWarning(ex, "WMI unavailable"); return (false, false); }
     }
 
     public async Task<AppRestrictionResult> ApplyRestrictionsAsync(IReadOnlyList<string> apps, int warningSeconds, CancellationToken ct = default)
@@ -68,6 +73,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         try
         {
             var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
+            _blocked.Clear();
             if (_appLocker.HasJournal && !_appLocker.IsConfigured)
             {
                 var cleanup = await _appLocker.RunAsync("Clear", Array.Empty<string>(), ct);
@@ -105,7 +111,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                         var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
                         _strongActive = !undo.Success;
                     }
-                    _blocked.Clear();
+                    if (_strongActive) _blocked.Clear();
                     return AppRestrictionResult.Fail("Browser still running; close it in the student session and retry. No forced termination. AppLocker rollback pending: " + _strongActive);
                 }
             }

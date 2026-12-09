@@ -33,6 +33,10 @@ function New-Policy([string]$sid, [string[]]$apps, [string]$enforcement = 'Enabl
         $id = if ($app -eq 'chrome.exe') {'78d1680a-5c95-45d7-bc53-b1ed1f001001'} else {'78d1680a-5c95-45d7-bc53-b1ed1f001002'}
         Add-PathRule $id ("Senkron deny " + $app) $sid 'Deny' ('*\' + $app)
     }
+    # EXE enforcement also requires an Appx collection. Preserve existing signed packaged-app use.
+    $appx = [xml]'<RuleCollection Type="Appx" EnforcementMode="Enabled"><FilePublisherRule Id="78d1680a-5c95-45d7-bc53-b1ed1f001003" Name="Senkron preserve signed packaged apps" Description="Senkron dedicated VM rule" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*"><BinaryVersionRange LowSection="0.0.0.0" HighSection="*"/></FilePublisherCondition></Conditions></FilePublisherRule></RuleCollection>'
+    $appx.DocumentElement.SetAttribute('EnforcementMode',$enforcement)
+    [void]$xml.AppLockerPolicy.AppendChild($xml.ImportNode($appx.DocumentElement,$true))
     return $xml
 }
 
@@ -46,6 +50,10 @@ function Get-Fingerprint([xml]$xml) {
         foreach ($child in $children) {
             if ($child.LocalName -eq 'FilePathRule' -and $child.SelectNodes('./*').Count -eq 1 -and $child.SelectNodes('./Conditions/*').Count -eq 1 -and $child.SelectSingleNode('./Conditions/FilePathCondition')) {
                 $items += ('path:' + $child.Id + ':' + $child.GetAttribute('Name') + ':' + $child.GetAttribute('Description') + ':' + $child.UserOrGroupSid + ':' + $child.Action + ':' + $child.Conditions.FilePathCondition.Path)
+            } elseif ($child.LocalName -eq 'FilePublisherRule' -and $child.SelectNodes('./*').Count -eq 1 -and $child.SelectNodes('./Conditions/*').Count -eq 1 -and $child.SelectSingleNode('./Conditions/FilePublisherCondition/BinaryVersionRange')) {
+                $condition = $child.SelectSingleNode('./Conditions/FilePublisherCondition')
+                $version = $condition.SelectSingleNode('./BinaryVersionRange')
+                $items += ('publisher:' + $child.Id + ':' + $child.GetAttribute('Name') + ':' + $child.GetAttribute('Description') + ':' + $child.UserOrGroupSid + ':' + $child.Action + ':' + $condition.PublisherName + ':' + $condition.ProductName + ':' + $condition.BinaryName + ':' + $version.LowSection + ':' + $version.HighSection)
             } else { $items += $child.OuterXml }
         }
     }
