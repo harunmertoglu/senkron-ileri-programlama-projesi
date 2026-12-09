@@ -27,3 +27,11 @@ jobs:
       - name: AppLocker XML preview (non-mutating)
         shell: powershell
         run: ./scripts/test-kisi4-applocker-preview.ps1
+      - name: Live WMI process observation
+        shell: powershell
+        env:
+          SENKRON_LIVE_WMI: '1'
+        run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --filter FullyQualifiedName~LiveWindowsObservationTests --logger "console;verbosity=normal"
+      - name: AppLocker live isolated policy and launch test
+        shell: powershell
+        run: ./scripts/test-kisi4-applocker-live.ps1

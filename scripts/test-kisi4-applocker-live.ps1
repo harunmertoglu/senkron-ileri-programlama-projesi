@@ -1,0 +1,89 @@
+# Only the disposable GitHub-hosted Windows runner. No user device is touched.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'This test is only for disposable GitHub-hosted Windows runners.' }
+Import-Module AppLocker -ErrorAction Stop
+$manage = Join-Path $PSScriptRoot '..\src\Senkron.Agent\ApplicationControl\Manage-AppLocker.ps1'
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$root = Join-Path $env:ProgramData ('SenkronCi-' + [guid]::NewGuid().ToString('N'))
+$data = Join-Path $root 'data'
+$fixtures = Join-Path $root 'fixtures'
+$name = 'skci' + [guid]::NewGuid().ToString('N').Substring(0,10)
+$user = $null
+$created = $false
+$applied = $false
+$serviceWasRunning = (Get-Service AppIDSvc).Status -eq 'Running'
+function Invoke-Manage([string]$action) {
+    & $ps -NoProfile -NonInteractive -File $manage -Action $action -DataDirectory $data -StudentSid $user.SID.Value -Browsers 'chrome.exe,msedge.exe'
+    if ($LASTEXITCODE -ne 0) { throw "Manage-AppLocker $action failed." }
+}
+function Test-Launch([string]$path, [bool]$shouldAllow) {
+    $launched = $false
+    try {
+        $proc = Start-Process -FilePath $path -Credential $cred -WorkingDirectory $fixtures -PassThru -Wait
+        $launched = $true
+        if ($proc.ExitCode -ne 0) { throw "Fixture process returned $($proc.ExitCode)." }
+    } catch {
+        if ($launched -or $shouldAllow) { throw }
+        $e = $_.Exception
+        $blocked = $false
+        while ($e) {
+            if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1260) { $blocked = $true; break }
+            $e = $e.InnerException
+        }
+        if (-not $blocked) { throw }
+    }
+    if ($launched -ne $shouldAllow) { throw "Unexpected execution result: $path (expected allow=$shouldAllow)." }
+    Write-Host "Actual launch allowed=$launched : $(Split-Path $path -Leaf)"
+}
+try {
+    # Never alter a runner with existing rules. Production script repeats this check.
+    foreach ($xml in @([xml](Get-AppLockerPolicy -Local -Xml),[xml](Get-AppLockerPolicy -Effective -Xml))) {
+        if ($xml.SelectNodes('/AppLockerPolicy/RuleCollection/*').Count -ne 0) { throw 'Existing policy detected; no policy changes made.' }
+    }
+    $password = ConvertTo-SecureString ('Aa!9' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    $user = New-LocalUser -Name $name -Password $password -Description 'Temporary Senkron CI standard account'
+    $created = $true
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+    $cred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\$name",$password)
+    New-Item -ItemType Directory -Path $data,$fixtures -Force | Out-Null
+    & icacls $data /setowner '*S-1-5-32-544' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot set owner.' }
+    & icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /grant:r '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot set ACL.' }
+    # Harmless signed Windows executable copied under the rule target names.
+    # This verifies actual path-based enforcement without launching a browser or networking.
+    $chrome = Join-Path $fixtures 'chrome.exe'
+    $edge = Join-Path $fixtures 'msedge.exe'
+    $allowed = Join-Path $fixtures 'allowed.exe'
+    foreach ($p in @($chrome,$edge,$allowed)) { Copy-Item (Join-Path $env:SystemRoot 'System32\whoami.exe') $p }
+    Test-Launch $chrome $true
+    Test-Launch $edge $true
+    Test-Launch $allowed $true
+    if (-not $serviceWasRunning) { Start-Service AppIDSvc }
+    Invoke-Manage 'Check'
+    $applied = $true
+    Invoke-Manage 'Apply'
+    Invoke-Manage 'Check'
+    # Verify actual installed browser binaries as well, without launching them.
+    foreach ($path in @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")) {
+        if (Test-Path -LiteralPath $path) {
+            $decision = @(Get-AppLockerPolicy -Effective | Test-AppLockerPolicy -Path $path -User $user.SID.Value)
+            if ($decision.Count -ne 1 -or $decision[0].PolicyDecision.ToString() -ne 'Denied') { throw "Real browser not denied by effective policy: $path" }
+            Write-Host "Installed browser policy decision: Denied ($path)"
+        }
+    }
+    Test-Launch $chrome $false
+    Test-Launch $edge $false
+    Test-Launch $allowed $true
+    Invoke-Manage 'Clear'
+    $applied = $false
+    Test-Launch $chrome $true
+    Test-Launch $edge $true
+    Test-Launch $allowed $true
+    if (Test-Path (Join-Path $data 'applocker-journal.json')) { throw 'Recovery journal remains.' }
+    Write-Host 'LIVE APPLOCKER: launch deny, unrelated executable allowed, rollback and relaunch verified.'
+} finally {
+    if ($applied) { Invoke-Manage 'Clear' }
+    if ($created) { Remove-LocalUser -Name $name }
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}
