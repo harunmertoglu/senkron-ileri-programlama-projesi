@@ -86,9 +86,16 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 {
                     _strongActive = false;
                     _blocked.Clear();
-                    return AppRestrictionResult.Fail("AppLocker failed; no automatic weakening: " + strong.Message);
+                    if (_appLocker.HasJournal)
+                    {
+                        var cleanup = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
+                        if (!cleanup.Success) return AppRestrictionResult.Fail("AppLocker recovery pending: " + cleanup.Message);
+                    }
+                    if (!options.Value.AllowWmiFallback)
+                        return AppRestrictionResult.Fail("AppLocker unavailable: " + strong.Message);
+                    logger.LogWarning("AppLocker unavailable; entering explicitly enabled degraded WMI mode: {Detail}", strong.Message);
                 }
-                _strongActive = true;
+                else _strongActive = true;
             }
             else
             {
