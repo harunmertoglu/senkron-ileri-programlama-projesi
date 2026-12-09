@@ -118,7 +118,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                         var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
                         _strongActive = !undo.Success;
                     }
-                    if (_strongActive) _blocked.Clear();
+                    _blocked.Clear();
                     return AppRestrictionResult.Fail("Browser still running; close it in the student session and retry. No forced termination. AppLocker rollback pending: " + _strongActive);
                 }
             }

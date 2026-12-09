@@ -1,41 +1,41 @@
 # Senkron — Windows Laboratuvar Yönetim Sistemi
 
 **Ders:** BM 201 İleri Programlama (Şube 1 / Grup 3)  
+**Ekip:** Zeliha Tuğçe Kalaylı · Tunahan Özcan · Meryem Betül Erdemci · Harun Raşit Mertoğlu  
 **Platform:** C# / .NET 10 (LTS) · Windows
 
 ## Çözüm Yapısı (`Senkron.slnx`)
 
-| Proje | Açıklama |
-|---|---|
-| `src/Senkron.Shared` | Ortak komut, politika, cihaz durumu, eşleştirme ve etkinlik DTO'ları; SignalR (`ISenkronHub` / `ISenkronClient`) ve modül arayüzleri |
-| `src/Senkron.Agent` | **Kişi 3** — Yönetici yetkili Windows Hizmeti (`.NET Worker Service`), TLS sertifika pinlemeli SignalR istemcisi, politika orkestratörü, sınav süresi/yeniden başlatma dayanıklılığı, Windows Defender Firewall API internet kısıtlaması ve yerel kurtarma CLI'ı |
-| `src/Senkron.Server` | **Kişi 2** — WPF yönetim uygulamasının barındıracağı SignalR sunucu bileşeni, cihaz eşleştirme ve cihaz bazlı komut takibi |
-| `tools/Senkron.MockServer` | **Kişi 3** bağımsız testleri için gömülü self-signed HTTPS + SignalR test sunucusu (etkileşimli konsol komutlarıyla) |
-| `tests/Senkron.Agent.Tests` | TLS pinleme, Windows Firewall kural sırası/geri alma, politika orkestrasyonu, fail-safe rollback ve gerçek Kestrel/SignalR uçtan uca xUnit testleri |
-| `scripts/` | Windows kurulum (`install-agent.ps1`), kaldırma (`uninstall-agent.ps1`), yerel kurtarma (`recover-agent.ps1`) ve bağımsız Firewall doğrulama (`test-firewall-standalone.ps1`) PowerShell betikleri |
-| `docs/` | Proposal, Yol Haritası, kapsam incelemesi, görev dağılımı ve KVM Windows VM test rehberi |
+| Proje | Sorumlu | Açıklama |
+|---|---|---|
+| `Senkron.Panel` | **Kişi 1** | Öğretim görevlisi WPF (MVVM) yönetim paneli ve gömülü Kestrel/TLS sunucu barındırıcısı (`PanelHost`) |
+| `src/Senkron.Server` | **Kişi 2** | SignalR yönetim sunucusu (`ManagementHub`), cihaz eşleştirme/iptal, PBKDF2 parola doğrulama, komut takibi ve SQLite kalıcılığı |
+| `src/Senkron.Agent` | **Kişi 3 & 4** | Yönetici yetkili Windows Hizmeti (`.NET Worker Service`): TLS pinlemeli SignalR istemcisi, politika orkestratörü, sınav süresi/yeniden başlatma dayanıklılığı, Windows Defender Firewall API internet kısıtlaması (Kişi 3) + AppLocker/WMI uygulama kısıtlama, yerel SQLite olay tamponu ve Named Pipe bildirimleri (Kişi 4) |
+| `src/Senkron.Tray` | **Kişi 4** | Öğrenci oturumunda çalışan, yalnızca `LocalSystem` sahipli Named Pipe bildirimlerini kabul eden yardımcı uygulama |
+| `src/Senkron.Shared` | **Ortak** | Komut, politika, cihaz durumu, eşleştirme ve etkinlik DTO'ları; SignalR (`ISenkronHub` / `ISenkronClient`) ve modül arayüzleri |
+| `tools/Senkron.MockServer` | **Test Aracı** | Bağımsız Agent denemeleri için konsoldan yönetilen HTTPS + SignalR test sunucusu |
+| `tests/Senkron.Agent.Tests` | **Test** | TLS pinleme, Windows Firewall kural sırası/geri alma, politika orkestrasyonu, yerel SQLite kuyruğu ve gerçek Kestrel/SignalR uçtan uca xUnit testleri |
+| `scripts/` | **Operasyon** | Windows kurulum/kaldırma (`install-agent.ps1`, `uninstall-agent.ps1`, `install-kisi4-tray.ps1`, `uninstall-kisi4-tray.ps1`), acil kurtarma (`recover-agent.ps1`) ve doğrulama betikleri |
 
 ## Hızlı Komutlar
 
 ```bash
-# Birim ve uçtan uca SignalR testlerini çalıştır:
-dotnet test Senkron.slnx
+# Tüm çözümü derle ve 22 otomatik testi çalıştır:
+dotnet build Senkron.slnx
+dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --no-build
 
-# Bağımsız test sunucusunu başlat (varsayılan port 5443):
-dotnet run --project tools/Senkron.MockServer
+# Öğretmen yönetim panelini başlat (Windows):
+# (Ağdaki öğrenci makineleri için önce: $env:SENKRON_BIND_ADDRESS = "192.168.1.10")
+dotnet run --project Senkron.Panel/Senkron.Panel.csproj
 
-# Windows x64 için self-contained Senkron.Agent çıktısı al:
+# Windows x64 için self-contained dağıtım çıktıları al:
 dotnet publish src/Senkron.Agent/Senkron.Agent.csproj -c Release -r win-x64 --self-contained true -o publish-win-x64
+dotnet publish src/Senkron.Tray/Senkron.Tray.csproj -c Release -r win-x64 --self-contained true -o publish-tray
+dotnet publish Senkron.Panel/Senkron.Panel.csproj -c Release -r win-x64 --self-contained true -o publish-panel
 ```
 
-## Kişi 4 Modüllerinin Entegrasyonu
+## Geliştirme ve Test Rehberleri
 
-`Senkron.Agent` şu üç arayüzü varsayılan no-op/bellek içi sınıflarla çalıştırır; Kişi 4 kendi modüllerini yazdığında `Program.cs` içindeki DI kayıtlarını değiştirmesi yeterlidir:
-
-- `IAppRestrictionProvider` → AppLocker / WMI süreç kısıtlama
-- `ITrayNotifier` → `Senkron.Tray` Named Pipe bildirim köprüsü
-- `IEventCollector` → Yerel SQLite etkinlik tamponu
-
-Windows KVM test ortamı ve adım adım doğrulama için bkz. `docs/gelistirme/kvm-windows-test-ortami.md`.
-
-Kişi 2'nin uygulama sırası, sunucu akışı ve iki Agent ile bağlantı denemesi için bkz. [Sunucu ve haberleşme](docs/gelistirme/sunucu-ve-haberlesme.md).
+- **Sunucu, haberleşme ve panel kullanımı:** [docs/gelistirme/sunucu-ve-haberlesme.md](docs/gelistirme/sunucu-ve-haberlesme.md)
+- **Windows KVM VM kurulumu ve Firewall testleri:** [docs/gelistirme/kvm-windows-test-ortami.md](docs/gelistirme/kvm-windows-test-ortami.md)
+- **AppLocker/WMI, SQLite tamponu ve Tray kurulumu:** [docs/kisi4-durum.md](docs/kisi4-durum.md)

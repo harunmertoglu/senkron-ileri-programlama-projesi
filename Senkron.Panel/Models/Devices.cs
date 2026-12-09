@@ -32,6 +32,20 @@ public partial class Device : ObservableObject
     [ObservableProperty]
     private string? errorMessage;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReadinessText))]
+    private bool? isReadyForExam;
+
+    [ObservableProperty]
+    private string? readinessWarning;
+
+    public string ReadinessText => IsReadyForExam switch
+    {
+        true => "Hazır",
+        false => "Hazır değil",
+        null => "—"
+    };
+
     public bool HasCurrentTarget { get; set; }
 
     [ObservableProperty]
