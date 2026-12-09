@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Principal;
+using System.Security.AccessControl;
 using System.Text.Json;
 using Senkron.Shared.Models;
 
@@ -40,14 +41,21 @@ internal sealed class StudentForm : Form
                 await using var pipe = new NamedPipeClientStream(".", "Senkron.StudentNotifications.v1",
                     PipeDirection.In, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
                 await pipe.ConnectAsync(1000, ct);
+                // The installed LocalSystem service owns the pipe; a student process cannot impersonate it.
+                var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                if (owner is null || !owner.IsWellKnown(WellKnownSidType.LocalSystemSid)) { await Task.Delay(500, ct); continue; }
                 using var reader = new StreamReader(pipe);
-                var line = await reader.ReadLineAsync(ct);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                var line = await reader.ReadLineAsync(timeout.Token);
                 if (line is null || line.Length > 8192) continue;
                 var note = JsonSerializer.Deserialize<TrayNotification>(line);
                 if (note is not null) ShowNotification(note);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (OperationCanceledException) { }
             catch (TimeoutException) { }
+            catch (UnauthorizedAccessException) { }
             catch (IOException) { }
             catch (JsonException) { }
             await Task.Delay(250, ct).ContinueWith(_ => { }, TaskScheduler.Default);

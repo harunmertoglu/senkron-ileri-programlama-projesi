@@ -27,9 +27,11 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         return value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value : value + ".exe";
     }
 
-    public static IReadOnlyList<ObservedProcess> Snapshot()
+    public IReadOnlyList<ObservedProcess> Snapshot()
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var sid = options.Value.AppLockerStudentSid;
+        if (string.IsNullOrWhiteSpace(sid)) throw new InvalidOperationException("A dedicated student SID must be configured locally.");
         using var query = new ManagementObjectSearcher("SELECT ProcessId, SessionId, Name, CreationDate FROM Win32_Process WHERE SessionId > 0");
         using var result = query.Get();
         var list = new List<ObservedProcess>();
@@ -37,8 +39,11 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         {
             using (p)
             {
-                if (p["Name"] is string name)
-                    list.Add(new(Convert.ToInt32(p["ProcessId"]), Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), Convert.ToString(p["CreationDate"]) ?? ""));
+                if (p["Name"] is not string name) continue;
+                using var owner = p.InvokeMethod("GetOwnerSid", null, null);
+                if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
+                    !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
+                list.Add(new(Convert.ToInt32(p["ProcessId"]), Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), Convert.ToString(p["CreationDate"]) ?? ""));
             }
         }
         return list;
@@ -63,7 +68,12 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         try
         {
             var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
-            if (_appLocker.IsConfigured || _appLocker.HasJournal)
+            if (_appLocker.HasJournal && !_appLocker.IsConfigured)
+            {
+                var cleanup = await _appLocker.RunAsync("Clear", Array.Empty<string>(), ct);
+                if (!cleanup.Success) return AppRestrictionResult.Fail(cleanup.Message);
+            }
+            if (_appLocker.IsConfigured)
             {
                 var strong = await _appLocker.RunAsync("Apply", requested, ct);
                 if (!strong.Success)
@@ -74,7 +84,11 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 }
                 _strongActive = true;
             }
-            else _strongActive = false;
+            else
+            {
+                _strongActive = false;
+                if (!options.Value.AllowWmiFallback) return AppRestrictionResult.Fail("WMI fallback disabled by local administrator.");
+            }
             _blocked = requested;
             _seconds = Math.Clamp(warningSeconds, 1, 60);
             _warned.Clear();
@@ -103,8 +117,23 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _blocked.Clear();
+            if (_appLocker.HasJournal)
+            {
+                var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
+                _strongActive = !undo.Success;
+            }
             logger.LogWarning(ex, "Application restriction could not be verified");
             return AppRestrictionResult.Fail("WMI restriction unavailable: " + ex.GetType().Name);
+        }
+        catch (OperationCanceledException)
+        {
+            _blocked.Clear();
+            if (_appLocker.HasJournal)
+            {
+                var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
+                _strongActive = !undo.Success;
+            }
+            throw;
         }
         finally { _gate.Release(); }
     }
