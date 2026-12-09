@@ -3,6 +3,7 @@ bin/
 obj/
 out/
 publish/
+publish-*/
 [Dd]ebug/
 [Rr]elease/
 x64/
