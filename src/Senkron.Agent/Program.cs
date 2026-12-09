@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Senkron.Agent.Configuration;
+using Senkron.Agent.ApplicationControl;
 using Senkron.Agent.Firewall;
 using Senkron.Agent.Services;
 using Senkron.Agent.Storage;
@@ -28,6 +29,7 @@ builder.Services.AddWindowsService(options =>
 
 ConfigureAgentServices(builder.Services, builder.Configuration);
 builder.Services.AddHostedService<SessionDeadlineWorker>();
+builder.Services.AddHostedService<BrowserActivityWorker>();
 builder.Services.AddHostedService<AgentConnectionWorker>();
 
 var host = builder.Build();
@@ -44,9 +46,9 @@ static void ConfigureAgentServices(IServiceCollection services, IConfiguration c
     services.AddSingleton<IManagementConnectivityProbe, HttpManagementConnectivityProbe>();
 
     // Kişi 4 plug-in seams (default no-op / logging / in-memory stubs until Kişi 4 integrates)
-    services.AddSingleton<IAppRestrictionProvider, NoOpAppRestrictionProvider>();
-    services.AddSingleton<ITrayNotifier, LoggingTrayNotifier>();
-    services.AddSingleton<IEventCollector, InMemoryEventCollector>();
+    services.AddSingleton<IAppRestrictionProvider, BrowserRestrictionProvider>();
+    services.AddSingleton<ITrayNotifier, PipeTrayNotifier>();
+    services.AddSingleton<IEventCollector, SqliteEventCollector>();
 
     // Kişi 3 Windows Defender Firewall provider (falls back to Simulated on non-Windows or when configured)
     services.AddSingleton<IFirewallComAdapter, WindowsComFirewallAdapter>();

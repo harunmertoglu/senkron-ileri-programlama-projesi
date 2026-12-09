@@ -3,6 +3,7 @@
     <Project Path="src/Senkron.Agent/Senkron.Agent.csproj" />
     <Project Path="src/Senkron.Server/Senkron.Server.csproj" />
     <Project Path="src/Senkron.Shared/Senkron.Shared.csproj" />
+    <Project Path="src/Senkron.Tray/Senkron.Tray.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj" />
