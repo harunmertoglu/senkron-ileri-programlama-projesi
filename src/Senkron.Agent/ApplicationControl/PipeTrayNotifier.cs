@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Senkron.Agent.Configuration;
 using Senkron.Shared.Contracts;
 using Senkron.Shared.Models;
 using System.IO.Pipes;
@@ -9,14 +11,14 @@ using System.Text.Json;
 namespace Senkron.Agent.ApplicationControl;
 
 // Local, one-way notification channel. Never accepts policy commands or credentials.
-public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger) : ITrayNotifier
+public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger, IOptions<AgentOptions> options) : ITrayNotifier
 {
     public const string PipeName = "Senkron.StudentNotifications.v1";
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public async Task NotifyAsync(TrayNotification notification, CancellationToken ct = default)
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(options.Value.AppLockerStudentSid)) return;
         await _gate.WaitAsync(ct);
         try
         {
@@ -25,7 +27,8 @@ public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger) : ITrayNo
             var acl = new PipeSecurity();
             acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
                 PipeAccessRights.FullControl, AccessControlType.Deny));
-            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            acl.SetOwner(WindowsIdentity.GetCurrent().User!);
+            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(options.Value.AppLockerStudentSid),
                 PipeAccessRights.Read, AccessControlType.Allow));
             acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!,
                 PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -39,6 +42,7 @@ public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger) : ITrayNo
         { logger.LogWarning("Student tray is not connected."); }
         catch (IOException ex) { logger.LogWarning(ex, "Student notification not delivered."); }
         catch (UnauthorizedAccessException ex) { logger.LogWarning(ex, "Student notification pipe unavailable."); }
+        catch (ArgumentException ex) { logger.LogWarning(ex, "Invalid student SID."); }
         finally { _gate.Release(); }
     }
 }

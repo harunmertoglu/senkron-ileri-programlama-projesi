@@ -44,7 +44,7 @@ function Get-Fingerprint([xml]$xml) {
         if ($children.Count -eq 0 -and $col.EnforcementMode -in @('','NotConfigured')) { continue }
         $items += ('collection:' + $col.Type + ':' + $col.EnforcementMode)
         foreach ($child in $children) {
-            if ($child.Name -eq 'FilePathRule' -and $child.SelectNodes('./*').Count -eq 1 -and $child.SelectNodes('./Conditions/*').Count -eq 1 -and $child.SelectSingleNode('./Conditions/FilePathCondition')) {
+            if ($child.LocalName -eq 'FilePathRule' -and $child.SelectNodes('./*').Count -eq 1 -and $child.SelectNodes('./Conditions/*').Count -eq 1 -and $child.SelectSingleNode('./Conditions/FilePathCondition')) {
                 $items += ('path:' + $child.Id + ':' + $child.GetAttribute('Name') + ':' + $child.GetAttribute('Description') + ':' + $child.UserOrGroupSid + ':' + $child.Action + ':' + $child.Conditions.FilePathCondition.Path)
             } else { $items += $child.OuterXml }
         }

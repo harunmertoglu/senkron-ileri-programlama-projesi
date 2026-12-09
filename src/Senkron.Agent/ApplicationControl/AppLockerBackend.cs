@@ -8,7 +8,7 @@ internal sealed class AppLockerBackend(AgentOptions options, ILogger logger)
 {
     private string DirectoryPath => options.ResolveDataDirectory();
     public bool HasJournal => File.Exists(Path.Combine(DirectoryPath, "applocker-journal.json"));
-    public bool IsConfigured => OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(options.AppLockerStudentSid);
+    public bool IsConfigured => OperatingSystem.IsWindows() && options.EnableAppLocker && !string.IsNullOrWhiteSpace(options.AppLockerStudentSid);
 
     public async Task<(bool Success, string Message)> RunAsync(string action, IEnumerable<string> apps, CancellationToken ct)
     {

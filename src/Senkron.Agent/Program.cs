@@ -45,7 +45,7 @@ static void ConfigureAgentServices(IServiceCollection services, IConfiguration c
     services.AddSingleton<PairingClient>();
     services.AddSingleton<IManagementConnectivityProbe, HttpManagementConnectivityProbe>();
 
-    // Kişi 4 plug-in seams (default no-op / logging / in-memory stubs until Kişi 4 integrates)
+    // Kişi 4 providers: scoped AppLocker/WMI, student notifications and durable event queue
     services.AddSingleton<IAppRestrictionProvider, BrowserRestrictionProvider>();
     services.AddSingleton<ITrayNotifier, PipeTrayNotifier>();
     services.AddSingleton<IEventCollector, SqliteEventCollector>();

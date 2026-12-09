@@ -28,7 +28,7 @@ public sealed class BrowserActivityWorker(IAppRestrictionProvider provider, IEve
                 // Record only during managed, identified sessions; never normal personal activity.
                 if (current.SessionId is null || current.ModeType == PolicyModeType.Normal)
                 { previous = null; session = null; continue; }
-                var snapshot = BrowserRestrictionProvider.Snapshot();
+                var snapshot = browser.Snapshot();
                 await browser.ObserveAsync(snapshot, ct);
                 var selected = snapshot.Where(p => Tracked.Contains(p.Name)).ToHashSet();
                 var device = await identity.LoadAsync(ct);
@@ -44,6 +44,13 @@ public sealed class BrowserActivityWorker(IAppRestrictionProvider provider, IEve
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Application observation interrupted");
+                try
+                {
+                    var device = await identity.LoadAsync(ct);
+                    if (device is { IsComplete: true } && policy.CurrentPolicy.SessionId is { } id)
+                        await events.RecordAsync(new ActivityEvent { DeviceId = device.DeviceId, SessionId = id, EventType = ActivityEventType.WatcherError, Summary = "WMI observation interrupted." }, ct);
+                }
+                catch (Exception recordError) when (recordError is not OperationCanceledException) { logger.LogWarning(recordError, "Could not record observer error"); }
                 previous = null;
                 // Avoid flooding the queue on persistent WMI failure.
                 await Task.Delay(TimeSpan.FromSeconds(10), ct);
