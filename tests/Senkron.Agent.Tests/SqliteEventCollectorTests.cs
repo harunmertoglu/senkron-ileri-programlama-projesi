@@ -35,6 +35,33 @@ public sealed class SqliteEventCollectorTests
         }
     }
 
+    [Fact]
+    public async Task ConcurrentWritesRemainUniqueAndRepeatedAcksAreIdempotent()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "senkron-events-" + Guid.NewGuid());
+        try
+        {
+            var collector = new SqliteEventCollector(Options.Create(new AgentOptions { DataDirectory = dir }));
+            var items = Enumerable.Range(0, 20).Select(i => new ActivityEvent { DeviceId = "test", Summary = i.ToString() }).ToArray();
+            await Task.WhenAll(items.Select(e => collector.RecordAsync(e)));
+            await Task.WhenAll(items.Select(e => collector.RecordAsync(e)));
+            Assert.Equal(20, await collector.GetPendingCountAsync());
+            var first = await collector.DequeueBatchAsync(7);
+            var retry = await collector.DequeueBatchAsync(7);
+            Assert.Equal(first.Select(e => e.EventId).ToArray(), retry.Select(e => e.EventId).ToArray());
+            var ids = first.Select(e => e.EventId).ToArray();
+            await collector.AcknowledgeAsync(ids);
+            await collector.AcknowledgeAsync(ids);
+            Assert.Equal(13, await collector.GetPendingCountAsync());
+            Assert.DoesNotContain((await collector.DequeueBatchAsync(20)), e => ids.Contains(e.EventId));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
     [Theory]
     [InlineData("chrome", "chrome.exe")]
     [InlineData("msedge.exe", "msedge.exe")]

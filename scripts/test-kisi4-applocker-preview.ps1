@@ -20,6 +20,16 @@ if ($allows.Count -ne 1 -or $allows[0].SelectSingleNode('./Conditions/FilePathCo
 $appx = $xml.SelectSingleNode('/AppLockerPolicy/RuleCollection[@Type="Appx"]')
 if (-not $appx -or $appx.GetAttribute('EnforcementMode') -ne 'AuditOnly' -or
     $appx.SelectNodes('./FilePublisherRule[@Action="Allow" and @UserOrGroupSid="S-1-1-0"]').Count -ne 1) { throw 'Packaged apps must remain allowed.' }
-$invalid = & $exe -NoProfile -NonInteractive -File $script -Action Preview -StudentSid $sid -Browsers 'notepad.exe' 2>$null
-if ($LASTEXITCODE -eq 0) { throw 'Unexpected app was accepted.' }
+# Windows PowerShell 5.1 treats native stderr as a PowerShell error with Stop.
+# This negative test expects stderr and a non-zero exit, not a test failure.
+$oldPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    $null = & $exe -NoProfile -NonInteractive -File $script -Action Preview -StudentSid $sid -Browsers 'notepad.exe' 2>$null
+    $invalidExit = $LASTEXITCODE
+    $null = & $exe -NoProfile -NonInteractive -File $script -Action Preview -StudentSid 'S-1-1-0' -Browsers 'chrome.exe' 2>$null
+    $invalidSidExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $oldPreference }
+if ($invalidExit -eq 0) { throw 'Unexpected app was accepted.' }
+if ($invalidSidExit -eq 0) { throw 'Broad SID was accepted.' }
 Write-Host 'AppLocker preview assertions passed. No policy was installed.'

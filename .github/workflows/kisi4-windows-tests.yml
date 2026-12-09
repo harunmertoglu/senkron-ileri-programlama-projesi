@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: kisi4-windows-tests
+  cancel-in-progress: true
 jobs:
   build-test:
     runs-on: windows-latest
