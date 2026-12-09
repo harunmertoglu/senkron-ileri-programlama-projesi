@@ -1,0 +1,29 @@
+name: Kisi 4 Windows tests
+on:
+  push:
+    branches:
+      - feature/kisi4-meryem
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kisi4-windows-tests
+  cancel-in-progress: true
+jobs:
+  build-test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore Senkron.slnx
+      - name: Build agent, server and student tray
+        run: dotnet build Senkron.slnx --configuration Release --no-restore
+      - name: Unit and SignalR integration tests
+        run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --logger "console;verbosity=normal"
+      - name: AppLocker XML preview (non-mutating)
+        shell: powershell
+        run: ./scripts/test-kisi4-applocker-preview.ps1

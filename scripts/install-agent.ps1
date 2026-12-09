@@ -60,7 +60,11 @@ Copy-Item -Path "$resolvedSource\*" -Destination $InstallDir -Recurse -Force
 $dataDir = Join-Path $env:ProgramData "Senkron"
 New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
 Write-Host "Veri klasörü yetkileri sıkılaştırılıyor -> $dataDir"
-icacls $dataDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" /grant:r "Administrators:(OI)(CI)F" | Out-Null
+# Locale-independent SID-based ACL and owner, checked before starting the service.
+icacls $dataDir /setowner "*S-1-5-32-544" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Data directory owner could not be set." }
+icacls $dataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" /grant:r "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Data directory ACL could not be set." }
 
 $exePath = Join-Path $InstallDir "Senkron.Agent.exe"
 

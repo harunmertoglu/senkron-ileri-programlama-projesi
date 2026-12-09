@@ -91,6 +91,12 @@ public sealed class PolicyOrchestrator
             if (!policy.HasAnyRestriction)
             {
                 _logger.LogInformation("Startup state: {Mode} (no active restrictions).", policy.ModeName);
+                var cleanup = await _appProvider.ClearRestrictionsAsync(cancellationToken);
+                if (!cleanup.Success)
+                {
+                    _state = _state with { HasUnverifiedRestrictions = true };
+                    await _stateStore.SaveAsync(_state, cancellationToken);
+                }
                 return;
             }
 
@@ -384,6 +390,8 @@ public sealed class PolicyOrchestrator
                 warning = "Agent is not running with Administrator privileges.";
             else if (!fwAvailable)
                 warning = $"Firewall provider unavailable: {fwDetail}";
+            else if (!appLockerAvailable)
+                warning = "AppLocker unavailable; WMI fallback is not verified launch prevention.";
 
             return new DeviceHeartbeat
             {
