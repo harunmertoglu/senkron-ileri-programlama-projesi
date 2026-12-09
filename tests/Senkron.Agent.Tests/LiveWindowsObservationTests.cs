@@ -21,7 +21,7 @@ public sealed class LiveWindowsObservationTests
     {
         // Only run real observation in the explicitly opted-in Windows CI job.
         if (Environment.GetEnvironmentVariable("SENKRON_LIVE_WMI") != "1") return;
-        Assert.True(OperatingSystem.IsWindows());
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Live WMI requires Windows.");
         using var current = Process.GetCurrentProcess();
         Assert.True(current.SessionId > 0, "Runner has no interactive Windows session; cannot verify student observation.");
         using var identity = WindowsIdentity.GetCurrent();

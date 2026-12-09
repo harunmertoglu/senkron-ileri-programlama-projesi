@@ -33,7 +33,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var sid = options.Value.AppLockerStudentSid;
         if (string.IsNullOrWhiteSpace(sid)) throw new InvalidOperationException("A dedicated student SID must be configured locally.");
-        using var query = new ManagementObjectSearcher("SELECT ProcessId, SessionId, Name, CreationDate FROM Win32_Process WHERE SessionId > 0");
+        using var query = new ManagementObjectSearcher("SELECT Handle, ProcessId, SessionId, Name, CreationDate FROM Win32_Process WHERE SessionId > 0");
         using var result = query.Get();
         var list = new List<ObservedProcess>();
         foreach (ManagementObject p in result)
@@ -41,14 +41,23 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
             using (p)
             {
                 if (p["Name"] is not string name || !ObservedNames.Contains(name)) continue;
-                // A process can exit between the query and the ownership call.
-                ManagementBaseObject? owner;
-                try { owner = p.InvokeMethod("GetOwnerSid", null, null); }
+                // Projected WQL results can lack a callable instance path. Bind by the
+                // real Win32_Process key (Handle), then verify creation time against PID reuse.
+                var pid = Convert.ToInt32(p["ProcessId"]);
+                var created = Convert.ToString(p["CreationDate"]);
+                if (string.IsNullOrEmpty(created)) continue;
+                using var instance = new ManagementObject(new ManagementScope(@"\\.\root\cimv2"),
+                    new ManagementPath($"Win32_Process.Handle=\"{pid}\""), null);
+                try
+                {
+                    instance.Get();
+                    if (!string.Equals(Convert.ToString(instance["CreationDate"]), created, StringComparison.Ordinal)) continue;
+                    using var owner = instance.InvokeMethod("GetOwnerSid", (ManagementBaseObject?)null, null);
+                    if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
+                        !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
+                    list.Add(new(pid, Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), created));
+                }
                 catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound) { continue; }
-                using var owned = owner;
-                if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
-                    !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
-                list.Add(new(Convert.ToInt32(p["ProcessId"]), Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), Convert.ToString(p["CreationDate"]) ?? ""));
             }
         }
         return list;
