@@ -64,4 +64,6 @@ public sealed record TrayNotification
     public string Title { get; init; } = string.Empty;
     public string Message { get; init; } = string.Empty;
     public int? CountdownSeconds { get; init; }
+    public string? CloseApplication { get; init; }
+    public int? CloseProcessId { get; init; }
 }
