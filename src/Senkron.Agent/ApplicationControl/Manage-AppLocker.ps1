@@ -72,6 +72,23 @@ function Set-Local([xml]$xml) {
 }
 function Current-Local { return [xml](Get-AppLockerPolicy -Local -Xml) }
 function Current-Effective { return [xml](Get-AppLockerPolicy -Effective -Xml) }
+# Effective policy may lag the local write. Retry reads, never change additional rules.
+function Wait-Verified([xml]$expected) {
+    $target = Get-Fingerprint $expected
+    for ($attempt = 0; $attempt -lt 15; $attempt++) {
+        $local = Current-Local
+        $effective = Current-Effective
+        if ((Get-Fingerprint $local) -ceq $target -and (Get-Fingerprint $effective) -ceq $target) { return }
+        Start-Sleep -Seconds 1
+    }
+    # Diagnostics for the disposable test runner; no credentials are included in these policies.
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        Write-Host ("Expected XML: " + $expected.OuterXml)
+        Write-Host ("Local XML: " + $local.OuterXml)
+        Write-Host ("Effective XML: " + $effective.OuterXml)
+    }
+    throw 'Effective policy differs from desired policy after verification retries.'
+}
 function Assert-LocalAccount {
     $account = Get-CimInstance Win32_UserAccount -Filter "LocalAccount = TRUE AND SID = '$StudentSid'"
     if (-not $account -or $account.Disabled) { throw 'Enabled local student account required.' }
@@ -153,10 +170,7 @@ try {
         Move-Item -LiteralPath $journalTmp -Destination $journalPath -Force
         try {
             Set-Local $policy
-            if ((Get-Fingerprint (Current-Local)) -cne (Get-Fingerprint $policy) -or
-                (Get-Fingerprint (Current-Effective)) -cne (Get-Fingerprint $policy)) {
-                throw 'Effective policy differs from desired policy.'
-            }
+            Wait-Verified $policy
         } catch {
             try { Restore-Owned } catch { Write-Warning 'Rollback could not be verified; journal retained.' }
             throw
