@@ -1,4 +1,6 @@
 using System.Management;
+using Microsoft.Extensions.Options;
+using Senkron.Agent.Configuration;
 using Microsoft.Extensions.Logging;
 using Senkron.Shared.Contracts;
 using Senkron.Shared.Enums;
@@ -8,7 +10,7 @@ namespace Senkron.Agent.ApplicationControl;
 
 public sealed record ObservedProcess(int Id, int Session, string Name, string Created);
 
-public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<BrowserRestrictionProvider> logger) : IAppRestrictionProvider
+public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<BrowserRestrictionProvider> logger, IOptions<AgentOptions> options) : IAppRestrictionProvider
 {
     // Deliberately limited to the two approved prototype targets.
     private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe" };
@@ -16,6 +18,8 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
     private HashSet<string> _blocked = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<ObservedProcess> _warned = new();
     private int _seconds = 5;
+    private readonly AppLockerBackend _appLocker = new(options.Value, logger);
+    private bool _strongActive;
 
     public static string Normalize(string name)
     {
@@ -40,11 +44,14 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         return list;
     }
 
-    public Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken ct = default)
+    public async Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken ct = default)
     {
-        try { ct.ThrowIfCancellationRequested(); _ = Snapshot(); return Task.FromResult((false, true)); }
+        bool available = false;
+        if (_appLocker.IsConfigured)
+            available = (await _appLocker.RunAsync("Check", Array.Empty<string>(), ct)).Success;
+        try { ct.ThrowIfCancellationRequested(); _ = Snapshot(); return (available, true); }
         catch (Exception ex) when (ex is not OperationCanceledException)
-        { logger.LogWarning(ex, "WMI unavailable"); return Task.FromResult((false, false)); }
+        { logger.LogWarning(ex, "WMI unavailable"); return (available, false); }
     }
 
     public async Task<AppRestrictionResult> ApplyRestrictionsAsync(IReadOnlyList<string> apps, int warningSeconds, CancellationToken ct = default)
@@ -56,6 +63,18 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         try
         {
             var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
+            if (_appLocker.IsConfigured || _appLocker.HasJournal)
+            {
+                var strong = await _appLocker.RunAsync("Apply", requested, ct);
+                if (!strong.Success)
+                {
+                    _strongActive = false;
+                    _blocked.Clear();
+                    return AppRestrictionResult.Fail("AppLocker failed; no automatic weakening: " + strong.Message);
+                }
+                _strongActive = true;
+            }
+            else _strongActive = false;
             _blocked = requested;
             _seconds = Math.Clamp(warningSeconds, 1, 60);
             _warned.Clear();
@@ -67,12 +86,19 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 await Task.Delay(TimeSpan.FromSeconds(_seconds + 2), ct);
                 if (Snapshot().Any(p => requested.Contains(p.Name)))
                 {
+                    if (_strongActive)
+                    {
+                        var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
+                        _strongActive = !undo.Success;
+                    }
                     _blocked.Clear();
-                    return AppRestrictionResult.Fail("Browser still running; close it in the student session and retry. No forced termination.");
+                    return AppRestrictionResult.Fail("Browser still running; close it in the student session and retry. No forced termination. AppLocker rollback pending: " + _strongActive);
                 }
             }
-            return AppRestrictionResult.Ok(AppRestrictionMode.WmiProcessMonitor,
-                "WMI fallback active: observes browser starts and requests graceful closure, not OS-level launch blocking.");
+            return _strongActive
+                ? AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, "AppLocker policy read-back verified; no selected browser observed running.")
+                : new AppRestrictionResult { Success = false, ActiveMode = AppRestrictionMode.WmiProcessMonitor,
+                    Message = "WMI fallback active (warning/graceful closure only); launch prevention is NOT verified." };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -86,7 +112,17 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
     public async Task<AppRestrictionResult> ClearRestrictionsAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
-        try { _blocked.Clear(); _warned.Clear(); return AppRestrictionResult.Ok(AppRestrictionMode.None, "WMI restrictions cleared."); }
+        try
+        {
+            _blocked.Clear(); _warned.Clear();
+            if (_strongActive || _appLocker.HasJournal)
+            {
+                var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), ct);
+                if (!undo.Success) return AppRestrictionResult.Fail("AppLocker recovery incomplete: " + undo.Message);
+            }
+            _strongActive = false;
+            return AppRestrictionResult.Ok(AppRestrictionMode.None, "Senkron application restrictions cleared.");
+        }
         finally { _gate.Release(); }
     }
 

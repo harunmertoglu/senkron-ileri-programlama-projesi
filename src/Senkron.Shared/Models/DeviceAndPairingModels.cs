@@ -28,7 +28,7 @@ public sealed record DeviceReadiness
     public string? ReadinessWarning { get; init; }
 
     public bool IsReadyForExam =>
-        IsRunningAsAdministrator && FirewallApiAvailable;
+        IsRunningAsAdministrator && FirewallApiAvailable && AppLockerAvailable;
 }
 
 public sealed record DeviceHeartbeat
