@@ -1,13 +1,17 @@
-name: Kisi 4 Windows tests
+name: Senkron Windows CI
 on:
   push:
     branches:
+      - main
       - feature/kisi4-meryem
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: kisi4-windows-tests
+  group: senkron-windows-ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build-test:
@@ -20,7 +24,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Restore
         run: dotnet restore Senkron.slnx
-      - name: Build agent, server and student tray
+      - name: Build full solution (Panel, Server, Agent, Tray, Shared, Tests)
         run: dotnet build Senkron.slnx --configuration Release --no-restore
       - name: Unit and SignalR integration tests
         run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --logger "console;verbosity=normal"

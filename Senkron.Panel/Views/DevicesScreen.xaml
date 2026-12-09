@@ -159,6 +159,24 @@
                 <DataGridTextColumn Header="Hedef politika" Binding="{Binding DesiredMode, Mode=OneWay}" Width="190"/>
                 <DataGridTextColumn Header="Cihaz durumu" Binding="{Binding ModeText, Mode=OneWay}" Width="150"/>
 
+                <DataGridTextColumn Header="Hazırlık" Binding="{Binding ReadinessText, Mode=OneWay}" Width="90">
+                    <DataGridTextColumn.CellStyle>
+                        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                            <Setter Property="ToolTip" Value="{Binding ReadinessWarning}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsReadyForExam}" Value="True">
+                                    <Setter Property="Foreground" Value="#2E7D32"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsReadyForExam}" Value="False">
+                                    <Setter Property="Foreground" Value="#EF6C00"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.CellStyle>
+                </DataGridTextColumn>
+
                 <DataGridTextColumn Header="Kalan süre"
                                     Binding="{Binding RemainingText, Mode=OneWay}"
                                     Width="170"/>
@@ -174,7 +192,19 @@
                                     <Setter Property="Foreground" Value="#2E7D32"/>
                                     <Setter Property="FontWeight" Value="SemiBold"/>
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding CommandResult}" Value="PartiallyApplied">
+                                    <Setter Property="Foreground" Value="#EF6C00"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding CommandResult}" Value="Unverified">
+                                    <Setter Property="Foreground" Value="#EF6C00"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding CommandResult}" Value="Failed">
+                                    <Setter Property="Foreground" Value="#C62828"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding CommandResult}" Value="Rejected">
                                     <Setter Property="Foreground" Value="#C62828"/>
                                     <Setter Property="FontWeight" Value="SemiBold"/>
                                 </DataTrigger>
