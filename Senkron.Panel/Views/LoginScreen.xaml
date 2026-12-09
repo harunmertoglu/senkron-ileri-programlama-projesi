@@ -1,0 +1,48 @@
+﻿<UserControl x:Class="Senkron.Panel.Views.LoginScreen"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Background="#F0F0F0">
+        <Border Width="360"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Center"
+                Background="White"
+                BorderBrush="#BDBDBD"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="30">
+            <StackPanel>
+                <TextBlock Text="Senkron"
+                           FontSize="32"
+                           FontWeight="Bold"
+                           HorizontalAlignment="Center"/>
+                <TextBlock Text="Windows Laboratuvar Yönetim Sistemi"
+                           Foreground="Gray"
+                           HorizontalAlignment="Center"
+                           Margin="0,0,0,25"/>
+
+                <TextBlock Text="Yönetim paneli parolası" Margin="0,0,0,5"/>
+
+                <PasswordBox x:Name="PasswordInput"
+                             PasswordChanged="OnPasswordChanged"
+                             FontSize="16"
+                             Padding="4">
+                    <PasswordBox.InputBindings>
+                        <KeyBinding Key="Enter" Command="{Binding LoginCommand}"/>
+                    </PasswordBox.InputBindings>
+                </PasswordBox>
+
+                <Button Content="{Binding LoginButtonText}"
+                        Command="{Binding LoginCommand}"
+                        Height="34"
+                        Margin="0,15,0,0"/>
+
+                <TextBlock Text="{Binding ErrorText}"
+                           Foreground="#C62828"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           Margin="0,12,0,0"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

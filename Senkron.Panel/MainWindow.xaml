@@ -1,0 +1,58 @@
+﻿<Window x:Class="Senkron.Panel.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Senkron.Panel.ViewModels"
+        xmlns:views="clr-namespace:Senkron.Panel.Views"
+        Title="Senkron - Yönetim Paneli" Height="720" Width="1320">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
+
+    <Window.DataContext>
+        <vm:MainViewModel/>
+    </Window.DataContext>
+
+    <Grid>
+
+        <!-- ANA PANEL: yalnızca giriş yapılınca görünür -->
+        <Grid Visibility="{Binding IsLoggedIn, Converter={StaticResource BoolToVis}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" Margin="10,6,10,0" LastChildFill="False">
+                <Button DockPanel.Dock="Right"
+                        Content="Çıkış yap"
+                        Command="{Binding LogoutCommand}"
+                        Width="90"/>
+            </DockPanel>
+
+            <TabControl Grid.Row="1" Margin="5">
+                <TabItem Header="Cihazlar" FontSize="14">
+                    <views:DevicesScreen DataContext="{Binding DevicesVm}"/>
+                </TabItem>
+
+                <TabItem Header="Modlar" FontSize="14">
+                    <views:ModesScreen DataContext="{Binding ModesVm}"/>
+                </TabItem>
+
+                <TabItem Header="Etkinlik Geçmişi" FontSize="14">
+                    <views:ActivityScreen DataContext="{Binding ActivityVm}"/>
+                </TabItem>
+
+                <TabItem Header="Cihaz Ekle" FontSize="14">
+                    <views:PairingScreen DataContext="{Binding PairingVm}"/>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <!-- GİRİŞ EKRANI: giriş yapılmadıysa görünür.
+             Visibility dıştaki Grid'de, çünkü LoginScreen'in kendi DataContext'i LoginVm -->
+        <Grid Visibility="{Binding IsLoginVisible, Converter={StaticResource BoolToVis}}">
+            <views:LoginScreen DataContext="{Binding LoginVm}"/>
+        </Grid>
+
+    </Grid>
+</Window>
