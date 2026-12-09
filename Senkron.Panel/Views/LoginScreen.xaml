@@ -21,10 +21,10 @@
                            HorizontalAlignment="Center"
                            Margin="0,0,0,25"/>
 
-                <TextBlock Text="Yönetim paneli parolası" Margin="0,0,0,5"/>
+                <TextBlock Text="{Binding PasswordPrompt}" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
                 <PasswordBox x:Name="PasswordInput"
-                             PasswordChanged="OnPasswordChanged"
+                             PasswordChanged="OnPasswordChanged" MaxLength="256"
                              FontSize="16"
                              Padding="4">
                     <PasswordBox.InputBindings>

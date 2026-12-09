@@ -1,17 +1,12 @@
 ﻿<Window x:Class="Senkron.Panel.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:vm="clr-namespace:Senkron.Panel.ViewModels"
         xmlns:views="clr-namespace:Senkron.Panel.Views"
         Title="Senkron - Yönetim Paneli" Height="720" Width="1320">
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     </Window.Resources>
-
-    <Window.DataContext>
-        <vm:MainViewModel/>
-    </Window.DataContext>
 
     <Grid>
 
@@ -27,6 +22,7 @@
                         Content="Çıkış yap"
                         Command="{Binding LogoutCommand}"
                         Width="90"/>
+                <TextBlock Text="{Binding RefreshError}" Foreground="#C62828" Margin="0,0,10,0"/>
             </DockPanel>
 
             <TabControl Grid.Row="1" Margin="5">

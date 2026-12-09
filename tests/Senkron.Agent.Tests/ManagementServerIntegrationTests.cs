@@ -241,9 +241,127 @@ public sealed class ManagementServerIntegrationTests
         Assert.NotNull(stored.ReceivedAtUtc);
     }
 
+    [Fact]
+    public async Task RevocationAndPanelPasswordSurviveRestartWithoutDeletingActivity()
+    {
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        const string password = "integration-test-password";
+        PairingIdentity identity;
+        Guid eventId;
+
+        await using (var app = await StartServerAsync(folder, certificate, TimeProvider.System))
+        using (var agent = new TestAgent(Path.Combine(folder.Path, "agent")))
+        {
+            var credentials = app.Services.GetRequiredService<PanelPassword>();
+            Assert.False(credentials.IsConfigured);
+            Assert.False(credentials.VerifyOrInitialize("short"));
+            Assert.True(credentials.VerifyOrInitialize(password));
+            Assert.False(credentials.VerifyOrInitialize("different-test-password"));
+
+            var registry = app.Services.GetRequiredService<DeviceRegistry>();
+            var dispatcher = app.Services.GetRequiredService<PolicyDispatcher>();
+            var code = registry.IssuePairingCode();
+            Assert.True(registry.IsPairingCodeActive(code.Code));
+            registry.CancelPairingCode();
+            Assert.False(registry.IsPairingCodeActive(code.Code));
+            var pairing = registry.IssuePairingCode();
+            var paired = await agent.Pairing.PairAsync(GetServerAddress(app), pairing.Code, thumbprint, deadline.Token);
+            Assert.True(paired.Success, paired.Message);
+            Assert.False(registry.IsPairingCodeActive(pairing.Code));
+            identity = new PairingIdentity(paired.Identity!.DeviceId, paired.Identity.DeviceToken);
+
+            await using var connection = CreateConnection(app, identity, thumbprint);
+            var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            connection.Closed += _ =>
+            {
+                disconnected.TrySetResult();
+                return Task.CompletedTask;
+            };
+            await connection.StartAsync(deadline.Token);
+            var activity = new ActivityEvent { DeviceId = identity.Id, Summary = "Test olayı" };
+            eventId = activity.EventId;
+            Assert.Equal(1, await SendActivityAsync(connection, activity, deadline.Token));
+            await dispatcher.SendPolicyAsync([identity.Id], PolicyState.Normal(1));
+            Assert.NotNull(dispatcher.GetDevicePolicies()[identity.Id].Target);
+
+            Assert.True(registry.RevokeDevice(identity.Id));
+            await disconnected.Task.WaitAsync(deadline.Token);
+            Assert.Null(dispatcher.GetDesiredPolicy(identity.Id));
+            Assert.Empty(registry.GetDevices());
+        }
+
+        await using var restarted = await StartServerAsync(folder, certificate, TimeProvider.System);
+        var reopened = restarted.Services.GetRequiredService<DeviceRegistry>();
+        var reopenedDispatcher = restarted.Services.GetRequiredService<PolicyDispatcher>();
+        Assert.Empty(reopened.GetDevices());
+        Assert.Empty(reopenedDispatcher.GetDevicePolicies());
+        Assert.NotNull(Assert.Single(reopenedDispatcher.GetRecentCommandActivity()).Command);
+        Assert.Equal(eventId, Assert.Single(reopened.GetRecentActivity()).Event.EventId);
+        var restartedCredentials = restarted.Services.GetRequiredService<PanelPassword>();
+        Assert.True(restartedCredentials.VerifyOrInitialize(password));
+        Assert.False(restartedCredentials.VerifyOrInitialize("different-test-password"));
+
+        await using var reconnect = CreateConnection(restarted, identity, thumbprint);
+        async Task ConnectWithRevokedIdentity()
+        {
+            await reconnect.StartAsync(deadline.Token);
+            await reconnect.InvokeAsync<bool>(nameof(ISenkronHub.ConfirmConnectivityAsync), identity.Id, deadline.Token);
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(ConnectWithRevokedIdentity);
+        Assert.Empty(reopened.GetDevices());
+    }
+
+    [Fact]
+    public async Task PanelSchedulesCommonQuizAndPreservesDeadlineOnNetworkChangeAndRetry()
+    {
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var clock = new TestClock();
+        await using var app = await StartServerAsync(folder, certificate, clock);
+        using var agent = new TestAgent(Path.Combine(folder.Path, "agent"), clock);
+        var registry = app.Services.GetRequiredService<DeviceRegistry>();
+        var dispatcher = app.Services.GetRequiredService<PolicyDispatcher>();
+        var panel = app.Services.GetRequiredService<PanelPolicies>();
+        var fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        var url = GetServerAddress(app);
+        var first = await agent.PairAsync(url, registry.GeneratePairingCode(), fingerprint, deadline.Token);
+        var second = await agent.PairAsync(url, registry.GeneratePairingCode(), fingerprint, deadline.Token);
+        var profile = new PolicyState { ModeName = "Sınav", ModeType = PolicyModeType.Exam };
+
+        var dispatched = await panel.ApplyModeAsync([first, second], profile, TimeSpan.FromMinutes(20));
+        Assert.Equal(2, dispatched.Count);
+        Assert.All(dispatched, dispatch => Assert.Null(dispatch.CommandId));
+        var quiz = dispatcher.GetDesiredPolicy(first)!;
+        var secondQuiz = dispatcher.GetDesiredPolicy(second)!;
+        Assert.NotNull(quiz.SessionId);
+        Assert.Equal(quiz.SessionId, secondQuiz.SessionId);
+        Assert.Equal(quiz.ExpiresAtUtc, secondQuiz.ExpiresAtUtc);
+
+        clock.Advance(TimeSpan.FromMinutes(3));
+        await panel.SetInternetAsync([first], false, TimeSpan.FromMinutes(90));
+        var updated = dispatcher.GetDesiredPolicy(first)!;
+        Assert.False(updated.InternetAllowed);
+        Assert.Equal(quiz.PolicyVersion + 1, updated.PolicyVersion);
+        Assert.Equal(quiz.SessionId, updated.SessionId);
+        Assert.Equal(quiz.ExpiresAtUtc, updated.ExpiresAtUtc);
+        Assert.True(dispatcher.GetDesiredPolicy(second)!.InternetAllowed);
+
+        await panel.RetryFailedAsync([first]);
+        Assert.Equal(updated.ExpiresAtUtc, dispatcher.GetDesiredPolicy(first)!.ExpiresAtUtc);
+        Assert.Equal(updated.PolicyVersion, dispatcher.GetDesiredPolicy(first)!.PolicyVersion);
+        clock.Advance(TimeSpan.FromMinutes(30));
+        await panel.RetryFailedAsync([first]);
+        Assert.Null(dispatcher.GetDevicePolicies()[first].Target);
+    }
+
     private static async Task<WebApplication> StartServerAsync(TempDirectory folder, X509Certificate2 certificate, TimeProvider clock)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.ConfigureKestrel(server =>
             server.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
         builder.Services.AddSingleton(clock);

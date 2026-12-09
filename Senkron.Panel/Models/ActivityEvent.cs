@@ -5,11 +5,12 @@ public enum ActivityCategory
 {
     App,        // uygulama açıldı / kapandı
     Command,    // yönetim komutu
-    Connection  // bağlantı olayı
+    Connection, // bağlantı olayı
+    System
 }
 
 // Geçmişteki TEK BİR satır
-public class ActivityEvent
+public sealed record ActivityEvent
 {
     // Olay bilgisayarda ne zaman gerçekleşti?
     public DateTime Time { get; init; }
@@ -28,6 +29,7 @@ public class ActivityEvent
         ActivityCategory.App => "Uygulama",
         ActivityCategory.Command => "Yönetim komutu",
         ActivityCategory.Connection => "Bağlantı",
+        ActivityCategory.System => "Sistem",
         _ => ""
     };
 

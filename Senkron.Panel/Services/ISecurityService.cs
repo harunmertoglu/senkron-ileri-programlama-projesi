@@ -1,18 +1,15 @@
-﻿namespace Senkron.Panel.Services;
+namespace Senkron.Panel.Services;
 
-// Giriş denemesinin sonucu
 public record LoginResult(bool Success, string Message);
 
-// Üretilen eşleştirme kodu ve son geçerlilik zamanı
-public record PairingCode(string Code, DateTime ExpiresAt);
+public record PairingCode(string Code, DateTimeOffset ExpiresAtUtc);
 
-// SÖZLEŞME: panelin güvenlik işlerinde sunucudan beklediği şeyler.
-// Gerçek uygulamayı Kişi 2'nin sunucusu yazacak.
 public interface ISecurityService
 {
+    bool IsPasswordConfigured { get; }
     Task<LoginResult> LoginAsync(string password);
-
-    Task<PairingCode> CreatePairingCodeAsync();
-
-    Task<bool> RevokeDeviceAsync(string deviceName);
+    PairingCode CreatePairingCode();
+    bool IsPairingCodeActive(string code);
+    void CancelPairingCode();
+    Task<bool> RevokeDeviceAsync(string deviceId);
 }

@@ -4,7 +4,6 @@ using Senkron.Panel.Models;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
-using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace Senkron.Panel.ViewModels;
 
@@ -12,7 +11,7 @@ public partial class ActivityViewModel : ObservableObject
 {
     private const string AllSessions = "Tüm oturumlar";
 
-    private readonly ActivityLog _log;
+    private readonly ObservableCollection<ActivityEvent> _events = new();
 
     // VİTRİN: filtreye göre süzülmüş, yeniden eskiye sıralı olay listesi
     public ICollectionView EventsView { get; }
@@ -43,26 +42,39 @@ public partial class ActivityViewModel : ObservableObject
     [ObservableProperty]
     private string dateWarning = "";
 
-    public ActivityViewModel(ActivityLog log)
+    public ActivityViewModel()
     {
-        _log = log;
-
         SessionOptions.Add(AllSessions);
-        foreach (var session in _log.Sessions)
-        {
-            SessionOptions.Add(session);
-        }
-
-        // AYRI bir vitrin kuruyoruz: yeniden eskiye sıralı ve filtreli
-        EventsView = new CollectionViewSource { Source = _log.Events }.View;
+        EventsView = new CollectionViewSource { Source = _events }.View;
         EventsView.SortDescriptions.Add(
             new SortDescription(nameof(ActivityEvent.Time), ListSortDirection.Descending));
         EventsView.Filter = FilterEvent;
-
-        // Deftere yeni olay yazılınca "Gösterilen: X / Y" yazısını yenile
-        _log.Events.CollectionChanged += (_, _) => UpdateShownText();
-
         UpdateShownText();
+    }
+
+    public void ReplaceRows(IReadOnlyList<ActivityEvent> rows)
+    {
+        if (_events.SequenceEqual(rows))
+            return;
+
+        using (EventsView.DeferRefresh())
+        {
+            _events.Clear();
+            foreach (var row in rows)
+                _events.Add(row);
+        }
+
+        var selected = SelectedSession;
+        var sessions = rows.Select(row => row.SessionName).Where(name => name.Length > 0).Distinct().ToArray();
+        if (!SessionOptions.Skip(1).SequenceEqual(sessions))
+        {
+            SessionOptions.Clear();
+            SessionOptions.Add(AllSessions);
+            foreach (var session in sessions)
+                SessionOptions.Add(session);
+            SelectedSession = sessions.Contains(selected) ? selected : AllSessions;
+        }
+        ApplyFilter();
     }
 
     // ---------- FİLTRE ----------
@@ -98,6 +110,7 @@ public partial class ActivityViewModel : ObservableObject
             1 => ActivityCategory.App,
             2 => ActivityCategory.Command,
             3 => ActivityCategory.Connection,
+            4 => ActivityCategory.System,
             _ => null
         };
 
@@ -138,8 +151,8 @@ public partial class ActivityViewModel : ObservableObject
 
     private void UpdateShownText()
     {
-        int shown = _log.Events.Count(Matches);
-        ShownText = $"Gösterilen: {shown} / {_log.Events.Count}";
+        int shown = _events.Count(Matches);
+        ShownText = $"Gösterilen: {shown} / {_events.Count}";
     }
 
     // "Filtreleri Temizle" butonu

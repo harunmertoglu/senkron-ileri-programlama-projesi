@@ -64,21 +64,11 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Test aracı -->
-                <Border Margin="0,25,0,0"
-                        Padding="12"
-                        Background="#FFF8E1"
-                        BorderBrush="#F9A825"
-                        BorderThickness="1">
-                    <StackPanel>
-                        <TextBlock Text="TEST ARACI" FontWeight="Bold"/>
-                        <TextBlock TextWrapping="Wrap" Margin="0,4,0,8"
-                                   Text="Sunucu hazır olunca bu bölüm kaldırılacak: öğrenci bilgisayarı kodu girince cihaz kendiliğinden eşleşecek."/>
-                        <Button Content="Cihaz eşleşmesini taklit et"
-                                Command="{Binding SimulateDeviceUseCommand}"
-                                Height="30"/>
-                    </StackPanel>
-                </Border>
+                <TextBlock Text="Sunucu adresi" Margin="0,15,0,3"/>
+                <TextBox Text="{Binding ServerUrl, Mode=OneWay}" IsReadOnly="True"/>
+                <TextBlock Text="TLS parmak izi (SHA-256)" Margin="0,10,0,3"/>
+                <TextBox Text="{Binding CertificateFingerprint, Mode=OneWay}"
+                         IsReadOnly="True" TextWrapping="Wrap"/>
 
                 <TextBlock Text="{Binding StatusText}"
                            TextWrapping="Wrap"

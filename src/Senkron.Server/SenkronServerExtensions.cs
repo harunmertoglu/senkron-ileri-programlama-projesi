@@ -19,6 +19,8 @@ public static class SenkronServerExtensions
         services.AddSingleton<DeviceRegistry>();
         services.AddSingleton<PolicyDispatcher>();
         services.AddSingleton<PolicyProfiles>();
+        services.AddSingleton<PanelPassword>();
+        services.AddSingleton<PanelPolicies>();
         services.AddSignalR();
         return services;
     }

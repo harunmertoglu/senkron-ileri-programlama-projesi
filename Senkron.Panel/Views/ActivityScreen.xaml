@@ -27,6 +27,7 @@
                 <ComboBoxItem Content="Uygulama"/>
                 <ComboBoxItem Content="Yönetim komutu"/>
                 <ComboBoxItem Content="Bağlantı"/>
+                <ComboBoxItem Content="Sistem"/>
             </ComboBox>
 
             <TextBlock Text="Oturum:" VerticalAlignment="Center" Margin="25,0,8,0"/>
@@ -64,7 +65,7 @@
             <TextBlock Foreground="Gray" TextWrapping="Wrap"
                        Text="Olay zamanı: olayın bilgisayarda gerçekleştiği an. Panele ulaşma: kaydın panele ulaştığı an. Bilgisayar panele bağlı değilken biriken kayıtlar sonradan ulaşır; bu durumda Gecikme sütunu turuncu görünür."/>
             <TextBlock Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"
-                       Text="Kaydedilenler: uygulama açılış/kapanışları, yönetim komutları, bağlantı olayları. Kaydedilmeyenler: dosya içerikleri, klavye girdileri, ekran görüntüleri, web geçmişi."/>
+                       Text="Son 500 etkinlik ve 500 yönetim komutu gösterilir."/>
         </StackPanel>
 
         <!-- 4. satır: olay tablosu -->

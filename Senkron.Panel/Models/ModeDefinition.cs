@@ -1,21 +1,33 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using Senkron.Shared.Enums;
+using Senkron.Shared.Models;
 
 namespace Senkron.Panel.Models;
 
 public partial class ModeDefinition : ObservableObject
 {
-    // Bu üç bilgi sonradan değişmez
-    public string Name { get; init; } = "";
-    public bool NeedsEndTime { get; init; }
-    public bool IsLocked { get; init; }
+    private readonly PolicyState _profile;
+    public string Name => _profile.ModeName;
+    public bool IsLocked => Name == "Normal";
+    public bool NeedsEndTime => _profile.ModeType == PolicyModeType.Exam || !InternetOpen || BlockedApps.Count > 0;
+
+    public ModeDefinition(PolicyState profile)
+    {
+        _profile = profile;
+        InternetOpen = profile.InternetAllowed;
+        BlockedApps = profile.BlockedApplications.ToList();
+    }
+
+    public PolicyState CreateProfile() =>
+        _profile with { InternetAllowed = InternetOpen, BlockedApplications = BlockedApps.ToArray() };
 
     // Bu iki bilgi mod ekranından düzenlenebilir
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Summary))]
+    [NotifyPropertyChangedFor(nameof(Summary), nameof(NeedsEndTime))]
     private bool internetOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Summary))]
+    [NotifyPropertyChangedFor(nameof(Summary), nameof(NeedsEndTime))]
     private List<string> blockedApps = new();
 
     // Modun tek satırlık açıklaması
