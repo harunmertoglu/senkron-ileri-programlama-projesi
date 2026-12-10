@@ -81,7 +81,8 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         await _gate.WaitAsync(ct);
         try
         {
-            var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
+            string? verification = null;
+            string? appLockerFailure = null;
             _blocked.Clear();
             if (_appLocker.HasJournal && !_appLocker.IsConfigured)
             {
@@ -94,6 +95,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 if (!strong.Success)
                 {
                     _strongActive = false;
+                    appLockerFailure = strong.Message;
                     _blocked.Clear();
                     if (_appLocker.HasJournal)
                     {
@@ -104,13 +106,19 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                         return AppRestrictionResult.Fail("AppLocker unavailable: " + strong.Message);
                     logger.LogWarning("AppLocker unavailable; entering explicitly enabled degraded WMI mode: {Detail}", strong.Message);
                 }
-                else _strongActive = true;
+                else
+                {
+                    _strongActive = true;
+                    verification = strong.Message;
+                }
             }
             else
             {
                 _strongActive = false;
                 if (!options.Value.AllowWmiFallback) return AppRestrictionResult.Fail("WMI fallback disabled by local administrator.");
             }
+            // Include browsers opened while Windows was activating the policy.
+            var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
             _blocked = requested;
             _seconds = Math.Clamp(warningSeconds, 1, 60);
             _warned.Clear();
@@ -127,14 +135,15 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                         var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
                         _strongActive = !undo.Success;
                     }
-                    if (_strongActive) _blocked.Clear();
+                    _blocked.Clear();
                     return AppRestrictionResult.Fail("Browser still running; close it in the student session and retry. No forced termination. AppLocker rollback pending: " + _strongActive);
                 }
             }
             return _strongActive
-                ? AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, "AppLocker policy read-back verified; no selected browser observed running.")
+                ? AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, verification!)
                 : new AppRestrictionResult { Success = false, ActiveMode = AppRestrictionMode.WmiProcessMonitor,
-                    Message = "WMI fallback active (warning/graceful closure only); launch prevention is NOT verified." };
+                    Message = "WMI fallback active (warning/graceful closure only); launch prevention is not verified." +
+                        (appLockerFailure is null ? "" : $" AppLocker: {appLockerFailure}") };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

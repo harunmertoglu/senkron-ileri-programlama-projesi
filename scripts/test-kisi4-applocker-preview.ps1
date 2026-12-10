@@ -1,39 +1,65 @@
-# Non-mutating policy-generation check: does NOT change the runner's AppLocker policy.
+# Pure XML assertions. Runs without AppLocker and never installs a policy.
 $ErrorActionPreference = 'Stop'
-$script = Join-Path $PSScriptRoot '..\src\Senkron.Agent\ApplicationControl\Manage-AppLocker.ps1'
-$exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$sid = 'S-1-5-21-111-222-333-1001'
-$result = & $exe -NoProfile -NonInteractive -File $script -Action Preview -StudentSid $sid -Browsers 'chrome.exe,msedge.exe'
-if ($LASTEXITCODE -ne 0) { throw 'Preview failed.' }
-$xml = [xml]($result -join [Environment]::NewLine)
-$col = $xml.SelectSingleNode('/AppLockerPolicy/RuleCollection[@Type="Exe"]')
-if ($col.GetAttribute('EnforcementMode') -ne 'AuditOnly') { throw 'Preview must be AuditOnly.' }
-$denied = @($col.SelectNodes('./FilePathRule[@Action="Deny"]'))
-if ($denied.Count -ne 2) { throw 'Expected two browser deny rules.' }
-foreach ($rule in $denied) {
-    if ($rule.GetAttribute('UserOrGroupSid') -ne $sid) { throw 'Deny SID is not scoped.' }
+. (Join-Path $PSScriptRoot '../src/Senkron.Agent/ApplicationControl/AppLockerPolicy.ps1')
+$sid = 'S-1-5-21-1-2-3-1001'
+$chrome = [pscustomobject]@{ PublisherName = 'O=GOOGLE LLC'; ProductName = 'GOOGLE CHROME'; BinaryName = 'CHROME.EXE' }
+$edge = [pscustomobject]@{ PublisherName = 'O=MICROSOFT CORPORATION'; ProductName = 'MICROSOFT EDGE'; BinaryName = 'MSEDGE.EXE' }
+
+function Assert-Throws([scriptblock]$operation) {
+    try { & $operation | Out-Null }
+    catch { return }
+    throw 'Expected policy generation to reject the input.'
 }
-$paths = @($denied | ForEach-Object { $_.SelectSingleNode('./Conditions/FilePathCondition').GetAttribute('Path') })
-if ('*\chrome.exe' -notin $paths -or '*\msedge.exe' -notin $paths) { throw 'Wrong deny paths.' }
-$allows = @($col.SelectNodes('./FilePathRule[@Action="Allow"]'))
-if ($allows.Count -ne 1 -or $allows[0].SelectSingleNode('./Conditions/FilePathCondition').GetAttribute('Path') -ne '*') { throw 'Other executable access is not preserved.' }
-if ($col.SelectSingleNode('./RuleCollectionExtensions/ThresholdExtensions/Services').GetAttribute('EnforcementMode') -ne 'Enabled' -or
-    $col.SelectSingleNode('./RuleCollectionExtensions/RedstoneExtensions/SystemApps').GetAttribute('Allow') -ne 'Enabled') { throw 'Noninteractive enforcement and Windows system app preservation must be configured together.' }
+
+$xml = New-SenkronAppLockerPolicy $sid @($chrome, $edge, $chrome) 'AuditOnly'
+$exe = $xml.SelectSingleNode('/AppLockerPolicy/RuleCollection[@Type="Exe"]')
+if ($exe.EnforcementMode -ne 'AuditOnly') { throw 'Preview must be audit-only.' }
+$extension = $exe.SelectSingleNode('./RuleCollectionExtensions')
+if ($extension.ThresholdExtensions.Services.EnforcementMode -ne 'Enabled' -or
+    $extension.RedstoneExtensions.SystemApps.Allow -ne 'Enabled') {
+    throw 'Expected noninteractive enforcement with Windows system files allowed.'
+}
+$allow = $exe.SelectSingleNode('./FilePathRule')
+if ($allow.UserOrGroupSid -ne 'S-1-1-0' -or $allow.Action -ne 'Allow' -or $allow.Conditions.FilePathCondition.Path -ne '*') {
+    throw 'Unrelated executables must remain runnable.'
+}
+
+$denies = @($exe.SelectNodes('./FilePublisherRule'))
+if ($denies.Count -ne 2 -or $exe.SelectNodes('./FilePathRule[@Action="Deny"]').Count -ne 0) {
+    throw 'Expected exactly two publisher deny rules and no path denies.'
+}
+foreach ($identity in @($chrome, $edge)) {
+    $rule = $denies | Where-Object { $_.Conditions.FilePublisherCondition.BinaryName -eq $identity.BinaryName }
+    $condition = $rule.Conditions.FilePublisherCondition
+    if (-not $rule -or $rule.UserOrGroupSid -ne $sid -or $rule.Action -ne 'Deny' -or
+        $condition.PublisherName -ne $identity.PublisherName -or $condition.ProductName -ne $identity.ProductName -or
+        $condition.BinaryVersionRange.LowSection -ne '0.0.0.0' -or $condition.BinaryVersionRange.HighSection -ne '*') {
+        throw "Incorrect rule for $($identity.BinaryName)."
+    }
+}
+
+$reordered = New-SenkronAppLockerPolicy $sid @($edge, $chrome)
+if ($reordered.SelectSingleNode('/AppLockerPolicy/RuleCollection[@Type="Exe"]').EnforcementMode -ne 'Enabled') {
+    throw 'Application policy must enforce the executable rules.'
+}
+$reorderedIds = @($reordered.SelectNodes('/AppLockerPolicy/RuleCollection[@Type="Exe"]/FilePublisherRule') |
+    ForEach-Object { $_.Id } | Sort-Object)
+if (Compare-Object @($denies | ForEach-Object { $_.Id } | Sort-Object) $reorderedIds) {
+    throw 'Rule identifiers must be stable across policy regeneration.'
+}
+
 $appx = $xml.SelectSingleNode('/AppLockerPolicy/RuleCollection[@Type="Appx"]')
-if (-not $appx -or $appx.GetAttribute('EnforcementMode') -ne 'AuditOnly' -or
-    $appx.SelectNodes('./FilePublisherRule[@Action="Allow" and @UserOrGroupSid="S-1-1-0"]').Count -ne 1) { throw 'Packaged apps must remain allowed.' }
-# Windows PowerShell 5.1 treats native stderr as a PowerShell error with Stop.
-# This negative test expects stderr and a non-zero exit, not a test failure.
-$oldPreference = $ErrorActionPreference
-try {
-    $ErrorActionPreference = 'Continue'
-    $null = & $exe -NoProfile -NonInteractive -File $script -Action Preview -StudentSid $sid -Browsers 'notepad.exe' 2>$null
-    $invalidExit = $LASTEXITCODE
-    $null = & $exe -NoProfile -NonInteractive -File $script -Action Preview -StudentSid 'S-1-1-0' -Browsers 'chrome.exe' 2>$null
-    $invalidSidExit = $LASTEXITCODE
-} finally { $ErrorActionPreference = $oldPreference }
-if ($invalidExit -eq 0) { throw 'Unexpected app was accepted.' }
-if ($invalidSidExit -eq 0) { throw 'Broad SID was accepted.' }
-Write-Host 'AppLocker preview assertions passed. No policy was installed.'
-# Expected negative subprocesses set LASTEXITCODE; explicitly return successful assertions.
+$appxAllow = $appx.SelectSingleNode('./FilePublisherRule')
+if ($appx.EnforcementMode -ne 'AuditOnly' -or $appxAllow.Action -ne 'Allow' -or
+    $appxAllow.UserOrGroupSid -ne 'S-1-1-0' -or $appxAllow.Conditions.FilePublisherCondition.PublisherName -ne '*') {
+    throw 'Signed Windows packaged apps must remain usable.'
+}
+
+Assert-Throws { New-SenkronAppLockerPolicy 'S-1-1-0' @($chrome) }
+Assert-Throws { New-SenkronAppLockerPolicy $sid @() }
+Assert-Throws { New-SenkronAppLockerPolicy $sid @($chrome) 'Unknown' }
+Assert-Throws { New-SenkronAppLockerPolicy $sid @([pscustomobject]@{ PublisherName = '*'; ProductName = 'GOOGLE CHROME'; BinaryName = 'CHROME.EXE' }) }
+Assert-Throws { New-SenkronAppLockerPolicy $sid @([pscustomobject]@{ PublisherName = 'O=MICROSOFT CORPORATION'; ProductName = 'WINDOWS'; BinaryName = 'CMD.EXE' }) }
+
+Write-Host 'AppLocker publisher policy XML assertions passed.'
 exit 0
