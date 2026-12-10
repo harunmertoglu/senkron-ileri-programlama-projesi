@@ -1,0 +1,189 @@
+<#
+.SYNOPSIS
+    One-command setup for a Student Windows laptop during Wi-Fi / Phone Hotspot testing.
+    Tests connectivity to the teacher server, publishes Agent & Tray if needed,
+    installs & pairs SenkronAgent, configures the logged-in user's SID for WMI/Tray
+    (keeping AppLocker safely disabled by default on personal laptops), and starts Senkron.Tray.
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\scripts\join-student-lab.ps1 `
+      -ServerUrl https://192.168.43.10:5443 -PairingCode A1B2C3D4E5F6 -Thumbprint <SHA256>
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $false)]
+    [string]$ServerUrl,
+
+    [Parameter(Mandatory = $false)]
+    [string]$PairingCode,
+
+    [Parameter(Mandatory = $false)]
+    [string]$Thumbprint,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$EnableAppLocker,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Rebuild,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$NoTray
+)
+
+$ErrorActionPreference = "Stop"
+
+# Require Administrator
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "Bu betik Yonetici (Administrator) PowerShell ile calistirilmalidir."
+}
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$agentPublishDir = Join-Path $repoRoot "publish-win-x64"
+$trayPublishDir = Join-Path $repoRoot "publish-tray"
+$agentExeSrc = Join-Path $agentPublishDir "Senkron.Agent.exe"
+$trayExeSrc = Join-Path $trayPublishDir "Senkron.Tray.exe"
+$installDir = "C:\Program Files\Senkron\Agent"
+$trayInstallDir = "C:\Program Files\Senkron\Tray"
+
+Write-Host "======================================================" -ForegroundColor Cyan
+Write-Host "  SENKRON - Ogrenci Bilgisayari Hizli Kurulum (Test)  " -ForegroundColor Cyan
+Write-Host "======================================================" -ForegroundColor Cyan
+
+# 1. Interactive prompts if parameters omitted
+if ([string]::IsNullOrWhiteSpace($ServerUrl)) {
+    $ServerUrl = Read-Host "Ogretmen sunucu adresi (ornek: https://192.168.43.10:5443)"
+}
+$ServerUrl = $ServerUrl.Trim().TrimEnd("/")
+if ($ServerUrl -notmatch '^https://') {
+    $ServerUrl = "https://$ServerUrl"
+}
+if ($ServerUrl -notmatch ':\d+$') {
+    $ServerUrl = "${ServerUrl}:5443"
+}
+
+if ([string]::IsNullOrWhiteSpace($PairingCode)) {
+    $PairingCode = Read-Host "Paneldeki 12 haneli eslestirme kodu"
+}
+$PairingCode = $PairingCode.Trim()
+
+if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
+    $Thumbprint = Read-Host "Sertifika SHA-256 parmak izi (opsiyonel, bos birakmak icin Enter)"
+}
+$Thumbprint = $Thumbprint.Trim()
+
+# 2. Pre-flight TCP connectivity test to teacher laptop
+$uri = [Uri]$ServerUrl
+Write-Host "`nOgretmen sunucusuna baglanti kontrol ediliyor ($($uri.Host):$($uri.Port))..." -ForegroundColor Yellow
+$tcpOk = $false
+try {
+    $client = New-Object System.Net.Sockets.TcpClient
+    $async = $client.BeginConnect($uri.Host, $uri.Port, $null, $null)
+    if ($async.AsyncWaitHandle.WaitOne(3000, $false)) {
+        $client.EndConnect($async)
+        $tcpOk = $true
+    }
+    $client.Close()
+} catch {
+    $tcpOk = $false
+}
+
+if (-not $tcpOk) {
+    throw @"
+Ogretmen bilgisayarina ulasilamadi ($($uri.Host):$($uri.Port))!
+Kontrol edin:
+  1) Iki laptop da ayni telefon hotspot'una / Wi-Fi agina bagli mi?
+  2) Ogretmen laptopunda start-teacher-panel.ps1 Yonetici olarak calisiyor mu?
+  3) Ogretmen laptopunda TCP $($uri.Port) gelen guvenlik duvari kurali acik mi?
+"@
+}
+Write-Host "TCP baglantisi basarili ($($uri.Host):$($uri.Port))." -ForegroundColor Green
+
+# 3. Publish Agent & Tray if missing or -Rebuild specified
+if ($Rebuild -or -not (Test-Path $agentExeSrc)) {
+    $agentProj = Join-Path $repoRoot "src\Senkron.Agent\Senkron.Agent.csproj"
+    if (-not (Test-Path $agentProj)) {
+        throw "Ne $agentExeSrc ne de kaynak proje ($agentProj) bulundu."
+    }
+    Write-Host "`nSenkron.Agent derleniyor..." -ForegroundColor Yellow
+    & dotnet publish $agentProj -c Release -r win-x64 --self-contained true -o $agentPublishDir
+    if ($LASTEXITCODE -ne 0) { throw "Senkron.Agent derlemesi basarisiz oldu." }
+}
+
+if (-not $NoTray -and ($Rebuild -or -not (Test-Path $trayExeSrc))) {
+    $trayProj = Join-Path $repoRoot "src\Senkron.Tray\Senkron.Tray.csproj"
+    if (-not (Test-Path $trayProj)) {
+        throw "Ne $trayExeSrc ne de kaynak proje ($trayProj) bulundu."
+    }
+    Write-Host "`nSenkron.Tray derleniyor..." -ForegroundColor Yellow
+    & dotnet publish $trayProj -c Release -r win-x64 --self-contained true -o $trayPublishDir
+    if ($LASTEXITCODE -ne 0) { throw "Senkron.Tray derlemesi basarisiz oldu." }
+}
+
+# 4. Detect active interactive desktop user's SID (so WMI, Activity History & Tray work immediately)
+$studentSid = $null
+$studentAccountLabel = $null
+try {
+    $loggedOnUser = (Get-CimInstance Win32_ComputerSystem).UserName
+    if (-not [string]::IsNullOrWhiteSpace($loggedOnUser)) {
+        $ntAccount = New-Object System.Security.Principal.NTAccount($loggedOnUser)
+        $studentSid = $ntAccount.Translate([System.Security.Principal.SecurityIdentifier]).Value
+        $studentAccountLabel = $loggedOnUser
+    }
+} catch {
+    # Fall back to current identity below
+}
+
+if ([string]::IsNullOrWhiteSpace($studentSid)) {
+    $currentId = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $studentSid = $currentId.User.Value
+    $studentAccountLabel = $currentId.Name
+}
+Write-Host "`nAktif oturum kullanicisi: $studentAccountLabel (SID: $studentSid)" -ForegroundColor Cyan
+
+# 5. Install and pair SenkronAgent service via official install-agent.ps1
+$installScript = Join-Path $PSScriptRoot "install-agent.ps1"
+$installParams = @{
+    SourceDir   = $agentPublishDir
+    InstallDir  = $installDir
+    ServerUrl   = $ServerUrl
+    PairingCode = $PairingCode
+}
+if (-not [string]::IsNullOrWhiteSpace($Thumbprint)) {
+    $installParams["Thumbprint"] = $Thumbprint
+}
+& $installScript @installParams
+
+# 6. Configure AppLockerStudentSid + safe AppLocker default in installed appsettings.json
+$appSettingsPath = Join-Path $installDir "appsettings.json"
+if (Test-Path $appSettingsPath) {
+    $json = Get-Content -Path $appSettingsPath -Raw | ConvertFrom-Json
+    if (-not $json.SenkronAgent) {
+        $json | Add-Member -MemberType NoteProperty -Name "SenkronAgent" -Value ([PSCustomObject]@{})
+    }
+    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "AppLockerStudentSid" -Value $studentSid -Force
+    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "EnableAppLocker" -Value ([bool]$EnableAppLocker) -Force
+    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "AllowWmiFallback" -Value $true -Force
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($appSettingsPath, ($json | ConvertTo-Json -Depth 10), $utf8NoBom)
+
+    Write-Host "appsettings.json guncellendi (SID=$studentSid, EnableAppLocker=$([bool]$EnableAppLocker))." -ForegroundColor Green
+    Write-Host "SenkronAgent hizmeti yeni ayarlarla yeniden baslatiliyor..." -ForegroundColor Yellow
+    Restart-Service -Name "SenkronAgent"
+    (Get-Service -Name "SenkronAgent").WaitForStatus("Running", [TimeSpan]::FromSeconds(15))
+}
+
+# 7. Copy and start Senkron.Tray in the current desktop session (for live notifications)
+if (-not $NoTray -and (Test-Path $trayExeSrc)) {
+    Get-Process -Name "Senkron.Tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $trayInstallDir -Force | Out-Null
+    Copy-Item -Path "$trayPublishDir\*" -Destination $trayInstallDir -Recurse -Force
+    $trayExeInstalled = Join-Path $trayInstallDir "Senkron.Tray.exe"
+    Start-Process -FilePath $trayExeInstalled
+    Write-Host "Senkron.Tray baslatildi (bildirim penceresi acildi)." -ForegroundColor Green
+}
+
+Write-Host "`n======================================================" -ForegroundColor Green
+Write-Host "  HAZIR! Bu bilgisayar Ogretmen Panelinde gorunmeli." -ForegroundColor Green
+Write-Host "  Acil kurtarma  : powershell -ExecutionPolicy Bypass -File .\scripts\recover-agent.ps1" -ForegroundColor White
+Write-Host "  Test sonu silme: powershell -ExecutionPolicy Bypass -File .\scripts\cleanup-lab-test.ps1" -ForegroundColor White
+Write-Host "======================================================" -ForegroundColor Green
