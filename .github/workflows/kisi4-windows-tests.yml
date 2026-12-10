@@ -4,6 +4,7 @@ on:
     branches:
       - main
       - feature/kisi4-meryem
+      - codex/applocker-windows-validation
   pull_request:
     branches:
       - main
@@ -27,7 +28,24 @@ jobs:
       - name: Build full solution (Panel, Server, Agent, Tray, Shared, Tests)
         run: dotnet build Senkron.slnx --configuration Release --no-restore
       - name: Unit and SignalR integration tests
-        run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --logger "console;verbosity=normal"
+        run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --filter FullyQualifiedName!~LiveWindowsObservationTests --logger "console;verbosity=normal"
       - name: AppLocker XML preview (non-mutating)
         shell: powershell
         run: ./scripts/test-kisi4-applocker-preview.ps1
+      - name: Live WMI process observation
+        shell: powershell
+        env:
+          SENKRON_LIVE_WMI: '1'
+        run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --filter FullyQualifiedName~LiveWindowsObservationTests --logger "console;verbosity=normal"
+  applocker-live:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: AppLocker live isolated policy and launch test
+        shell: powershell
+        run: ./scripts/test-kisi4-applocker-live.ps1

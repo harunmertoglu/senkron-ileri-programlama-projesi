@@ -33,7 +33,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var sid = options.Value.AppLockerStudentSid;
         if (string.IsNullOrWhiteSpace(sid)) throw new InvalidOperationException("A dedicated student SID must be configured locally.");
-        using var query = new ManagementObjectSearcher("SELECT ProcessId, SessionId, Name, CreationDate FROM Win32_Process WHERE SessionId > 0");
+        using var query = new ManagementObjectSearcher("SELECT Handle, ProcessId, SessionId, Name, CreationDate FROM Win32_Process WHERE SessionId > 0");
         using var result = query.Get();
         var list = new List<ObservedProcess>();
         foreach (ManagementObject p in result)
@@ -41,14 +41,23 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
             using (p)
             {
                 if (p["Name"] is not string name || !ObservedNames.Contains(name)) continue;
-                // A process can exit between the query and the ownership call.
-                ManagementBaseObject? owner;
-                try { owner = p.InvokeMethod("GetOwnerSid", null, null); }
+                // Projected WQL results can lack a callable instance path. Bind by the
+                // real Win32_Process key (Handle), then verify creation time against PID reuse.
+                var pid = Convert.ToInt32(p["ProcessId"]);
+                var created = Convert.ToString(p["CreationDate"]);
+                if (string.IsNullOrEmpty(created)) continue;
+                using var instance = new ManagementObject(new ManagementScope(@"\\.\root\cimv2"),
+                    new ManagementPath($"Win32_Process.Handle=\"{pid}\""), null);
+                try
+                {
+                    instance.Get();
+                    if (!string.Equals(Convert.ToString(instance["CreationDate"]), created, StringComparison.Ordinal)) continue;
+                    using var owner = instance.InvokeMethod("GetOwnerSid", (ManagementBaseObject?)null, null);
+                    if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
+                        !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
+                    list.Add(new(pid, Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), created));
+                }
                 catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound) { continue; }
-                using var owned = owner;
-                if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
-                    !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
-                list.Add(new(Convert.ToInt32(p["ProcessId"]), Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), Convert.ToString(p["CreationDate"]) ?? ""));
             }
         }
         return list;
@@ -72,7 +81,8 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         await _gate.WaitAsync(ct);
         try
         {
-            var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
+            string? verification = null;
+            string? appLockerFailure = null;
             _blocked.Clear();
             if (_appLocker.HasJournal && !_appLocker.IsConfigured)
             {
@@ -85,6 +95,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 if (!strong.Success)
                 {
                     _strongActive = false;
+                    appLockerFailure = strong.Message;
                     _blocked.Clear();
                     if (_appLocker.HasJournal)
                     {
@@ -95,13 +106,19 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                         return AppRestrictionResult.Fail("AppLocker unavailable: " + strong.Message);
                     logger.LogWarning("AppLocker unavailable; entering explicitly enabled degraded WMI mode: {Detail}", strong.Message);
                 }
-                else _strongActive = true;
+                else
+                {
+                    _strongActive = true;
+                    verification = strong.Message;
+                }
             }
             else
             {
                 _strongActive = false;
                 if (!options.Value.AllowWmiFallback) return AppRestrictionResult.Fail("WMI fallback disabled by local administrator.");
             }
+            // Include browsers opened while Windows was activating the policy.
+            var running = Snapshot().Where(p => requested.Contains(p.Name)).ToList();
             _blocked = requested;
             _seconds = Math.Clamp(warningSeconds, 1, 60);
             _warned.Clear();
@@ -123,9 +140,10 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 }
             }
             return _strongActive
-                ? AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, "AppLocker policy read-back verified; no selected browser observed running.")
+                ? AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, verification!)
                 : new AppRestrictionResult { Success = false, ActiveMode = AppRestrictionMode.WmiProcessMonitor,
-                    Message = "WMI fallback active (warning/graceful closure only); launch prevention is NOT verified." };
+                    Message = "WMI fallback active (warning/graceful closure only); launch prevention is not verified." +
+                        (appLockerFailure is null ? "" : $" AppLocker: {appLockerFailure}") };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
