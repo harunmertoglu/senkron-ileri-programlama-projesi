@@ -100,5 +100,8 @@ function New-SenkronAppLockerPolicy([string]$sid, [object[]]$identities, [string
         [void]$rule.AppendChild($conditions)
         [void]$exe.AppendChild($rule)
     }
+    # Apply these SID-scoped rules to the student's noninteractive launches as well.
+    $extensions = [xml]'<RuleCollectionExtensions><ThresholdExtensions><Services EnforcementMode="Enabled"/></ThresholdExtensions><RedstoneExtensions><SystemApps Allow="Enabled"/></RedstoneExtensions></RuleCollectionExtensions>'
+    [void]$exe.AppendChild($xml.ImportNode($extensions.DocumentElement, $true))
     return $xml
 }

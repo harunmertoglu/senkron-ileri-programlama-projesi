@@ -106,6 +106,12 @@ try {
     if (Test-Path (Join-Path $data 'applocker-journal.json')) { throw 'Recovery journal remains after verified rollback.' }
     Write-Host 'LIVE APPLOCKER: browsers blocked; terminal allowed; browser launch restored.'
 } catch {
+    Write-Host 'Application Identity services and AppLocker policy converter diagnostics:'
+    foreach ($serviceName in @('AppIDSvc', 'AppID', 'AppLockerFltr')) { & sc.exe query $serviceName | Out-Host }
+    Get-ScheduledTask -TaskPath '\Microsoft\Windows\AppID\' -ErrorAction SilentlyContinue |
+        Select-Object TaskName, State | Format-Table | Out-Host
+    Get-WinEvent -ListLog $log -ErrorAction SilentlyContinue |
+        Select-Object LogName, IsEnabled, RecordCount | Format-List | Out-Host
     Write-Host 'AppLocker EXE/DLL event diagnostics:'
     Get-WinEvent -LogName $log -MaxEvents 15 -ErrorAction SilentlyContinue |
         Select-Object TimeCreated, Id, Message | Format-List | Out-Host

@@ -42,6 +42,12 @@ function Set-Local([xml]$xml) {
         # Scope the documented Group Policy refresh to this standalone computer.
         & (Join-Path $env:SystemRoot 'System32\gpupdate.exe') /target:computer /force /wait:20 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Local computer policy refresh failed ($LASTEXITCODE)." }
+
+        # Windows uses this registered task to convert GP rules into driver policy.
+        $converter = Get-ScheduledTask -TaskPath '\Microsoft\Windows\AppID\' -TaskName 'PolicyConverter' -ErrorAction SilentlyContinue
+        if ($converter -and $converter.State -eq 'Ready') {
+            Start-ScheduledTask -InputObject $converter
+        }
     } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 }
 function Current-Local { return [xml](Get-AppLockerPolicy -Local -Xml) }
@@ -69,7 +75,10 @@ function Wait-Verified([xml]$expected, [long]$afterEvent = -1) {
         }
         Start-Sleep -Seconds 1
     }
-    throw 'Local and effective policy or Windows application (event 8001) could not be verified.'
+    if ($local -cne $target -or $effective -cne $target) {
+        throw 'Local and effective AppLocker XML do not match the expected policy.'
+    }
+    throw 'AppLocker XML matches, but Windows did not confirm application (event 8001).'
 }
 
 function Assert-TargetDecisions([object[]]$targets) {

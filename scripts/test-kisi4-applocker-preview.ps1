@@ -14,6 +14,11 @@ function Assert-Throws([scriptblock]$operation) {
 $xml = New-SenkronAppLockerPolicy $sid @($chrome, $edge, $chrome) 'AuditOnly'
 $exe = $xml.SelectSingleNode('/AppLockerPolicy/RuleCollection[@Type="Exe"]')
 if ($exe.EnforcementMode -ne 'AuditOnly') { throw 'Preview must be audit-only.' }
+$extension = $exe.SelectSingleNode('./RuleCollectionExtensions')
+if ($extension.ThresholdExtensions.Services.EnforcementMode -ne 'Enabled' -or
+    $extension.RedstoneExtensions.SystemApps.Allow -ne 'Enabled') {
+    throw 'Expected noninteractive enforcement with Windows system files allowed.'
+}
 $allow = $exe.SelectSingleNode('./FilePathRule')
 if ($allow.UserOrGroupSid -ne 'S-1-1-0' -or $allow.Action -ne 'Allow' -or $allow.Conditions.FilePathCondition.Path -ne '*') {
     throw 'Unrelated executables must remain runnable.'
