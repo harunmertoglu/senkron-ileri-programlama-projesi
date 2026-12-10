@@ -23,29 +23,47 @@ function Sync-TestPolicy {
     & sc.exe query AppIDSvc
     & sc.exe query AppID
 }
+# Use the actual .NET process handle; Start-Process -PassThru can lack an exit code
+# on Server 2022 when alternate credentials are supplied.
+function Invoke-StudentProcess([string]$path, [string]$arguments = '') {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $path
+    $info.Arguments = $arguments
+    $info.WorkingDirectory = $fixtures
+    $info.UseShellExecute = $false
+    $info.UserName = $name
+    $info.Domain = $env:COMPUTERNAME
+    $info.Password = $password
+    $info.LoadUserProfile = $true
+    $proc = [System.Diagnostics.Process]::Start($info)
+    try {
+        if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw 'Test process timed out.' }
+        return $proc.ExitCode
+    } finally { $proc.Dispose() }
+}
 function Test-Launch([string]$path, [bool]$shouldAllow, [int]$attempts = 1) {
     for ($attempt = 1; $attempt -le $attempts; $attempt++) {
-    $launched = $false
-    try {
-        $proc = Start-Process -FilePath $path -Credential $cred -WorkingDirectory $fixtures -PassThru -Wait
-        $launched = $true
-        if ($proc.ExitCode -ne 0) { throw "Fixture process returned $($proc.ExitCode)." }
-    } catch {
-        if ($launched -or $shouldAllow) { throw }
-        $e = $_.Exception
-        $blocked = $false
-        while ($e) {
-            if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1260) { $blocked = $true; break }
-            $e = $e.InnerException
+        $launched = $false
+        try {
+            $exitCode = Invoke-StudentProcess $path
+            $launched = $true
+            if ($exitCode -ne 0) { throw "Fixture process returned $exitCode." }
+        } catch {
+            if ($launched -or $shouldAllow) { throw }
+            $e = $_.Exception
+            $blocked = $false
+            while ($e) {
+                if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1260) { $blocked = $true; break }
+                $e = $e.InnerException
+            }
+            if (-not $blocked) { throw }
         }
-        if (-not $blocked) { throw }
-    }
-    if ($launched -eq $shouldAllow) {
-        Write-Host "Actual launch allowed=$launched : $(Split-Path $path -Leaf)"
-        return
-    }
-    if ($attempt -lt $attempts) { Start-Sleep -Seconds 2; continue }
-    throw "Unexpected execution result: $path (expected allow=$shouldAllow)."
+        if ($launched -eq $shouldAllow) {
+            Write-Host "Actual launch allowed=$launched : $(Split-Path $path -Leaf)"
+            return
+        }
+        if ($attempt -lt $attempts) { Start-Sleep -Seconds 2; continue }
+        throw "Unexpected execution result: $path (expected allow=$shouldAllow)."
     }
 }
 try {
@@ -63,12 +81,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot set owner.' }
     & icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /grant:r '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cannot set ACL.' }
-    # Harmless signed Windows executable copied under the rule target names.
-    # This verifies actual path-based enforcement without launching a browser or networking.
+    # Compile a harmless independent user program. Do not use Windows system binaries,
+    # which may be explicitly exempt from AppLocker policy.
     $chrome = Join-Path $fixtures 'chrome.exe'
     $edge = Join-Path $fixtures 'msedge.exe'
     $allowed = Join-Path $fixtures 'allowed.exe'
-    foreach ($p in @($chrome,$edge,$allowed)) { Copy-Item (Join-Path $env:SystemRoot 'System32\whoami.exe') $p }
+    $source = 'using System; using System.Security.Principal; public class SenkronFixture { public static int Main() { return WindowsIdentity.GetCurrent().User.Value == "' + $user.SID.Value + '" ? 0 : 17; } }'
+    Add-Type -TypeDefinition $source -OutputAssembly $allowed -OutputType ConsoleApplication -Language CSharp
+    Copy-Item $allowed $chrome
+    Copy-Item $allowed $edge
     Test-Launch $chrome $true
     Test-Launch $edge $true
     Test-Launch $allowed $true
@@ -97,8 +118,8 @@ try {
     Test-Launch $edge $false 5
     Test-Launch $allowed $true
     # Prove real terminal binaries still run with the student token.
-    $terminal = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/d /c exit 0' -Credential $cred -WorkingDirectory $fixtures -PassThru -Wait
-    if ($terminal.ExitCode -ne 0) { throw 'Student terminal could not run.' }
+    $terminalExit = Invoke-StudentProcess (Join-Path $env:SystemRoot 'System32\cmd.exe') '/d /c exit 0'
+    if ($terminalExit -ne 0) { throw 'Student terminal could not run.' }
     Write-Host 'Actual student terminal launch verified.'
     Invoke-Manage 'Clear'
     $applied = $false

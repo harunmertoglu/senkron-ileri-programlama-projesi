@@ -19,3 +19,8 @@
 7. GitHub Windows build/test ve XML preview testi gerçek Windows laboratuvarı politikasını doğrulamaz. Gerçek test hesabında AppLocker açılış reddi ve geri alma gözlem kaydı gereklidir.
 
 Microsoft: https://learn.microsoft.com/powershell/module/applocker/set-applockerpolicy ; https://learn.microsoft.com/windows/security/application-security/application-control/windows-defender-application-control/applocker/requirements-to-use-applocker
+
+## CI doğrulama kapsamı
+- Gerçek WMI testine named-pipe üzerinden uyarı JSON'unun teslimi ve pipe sahibinin doğrulanması eklendi. CI aynı hesapta çalışır; ayrı LocalSystem hizmeti ve standart öğrenci GUI'siyle uçtan uca test yerine geçmez.
+- AppLocker EXE kuralında Microsoft'un belgelenmiş Services/SystemApps uzantıları birlikte kullanılır. Deny kuralları yine yalnız ayrılmış öğrenci SID'sine yöneliktir; mevcut politikalı veya kurumsal cihazlar reddedilir. CI'da Windows sistem dosyaları yerine ayrı, zararsız bir öğrenci programı derlenip gerçek çalıştırma/engelleme denemesi yapılır. XML/politika kararı gerçek engelleme kanıtı değildir.
+- Microsoft: https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/applocker/rule-collection-extensions
