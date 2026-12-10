@@ -23,7 +23,7 @@ public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger, IOptions<
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            timeout.CancelAfter(notification.IsStatusSync ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(2));
             var acl = new PipeSecurity();
             acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
                 PipeAccessRights.FullControl, AccessControlType.Deny));
@@ -39,7 +39,12 @@ public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger, IOptions<
             await writer.WriteLineAsync(JsonSerializer.Serialize(notification).AsMemory(), timeout.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { logger.LogWarning("Student tray is not connected."); }
+        {
+            if (notification.IsStatusSync)
+                logger.LogDebug("Student tray is not connected for status sync.");
+            else
+                logger.LogWarning("Student tray is not connected.");
+        }
         catch (IOException ex) { logger.LogWarning(ex, "Student notification not delivered."); }
         catch (UnauthorizedAccessException ex) { logger.LogWarning(ex, "Student notification pipe unavailable."); }
         catch (ArgumentException ex) { logger.LogWarning(ex, "Invalid student SID."); }

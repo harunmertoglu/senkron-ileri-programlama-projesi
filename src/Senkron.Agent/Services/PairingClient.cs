@@ -59,8 +59,26 @@ public sealed class PairingClient
                 request,
                 cancellationToken);
 
+            if (!response.IsSuccessStatusCode)
+            {
+                PairingResponse? errorPayload = null;
+                try
+                {
+                    errorPayload = await response.Content.ReadFromJsonAsync<PairingResponse>(cancellationToken: cancellationToken);
+                }
+                catch
+                {
+                    // Server may return an empty 401/403 body without JSON.
+                }
+
+                var err = errorPayload?.ErrorMessage ?? (response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                    ? "HTTP 401 (Geçersiz veya süresi dolmuş eşleştirme kodu — Panelden yeni kod üretip tekrar deneyin)"
+                    : $"HTTP {(int)response.StatusCode}");
+                return (false, $"Pairing rejected by server: {err}", null);
+            }
+
             var payload = await response.Content.ReadFromJsonAsync<PairingResponse>(cancellationToken: cancellationToken);
-            if (!response.IsSuccessStatusCode || payload is null || !payload.Success)
+            if (payload is null || !payload.Success)
             {
                 var err = payload?.ErrorMessage ?? $"HTTP {(int)response.StatusCode}";
                 return (false, $"Pairing rejected by server: {err}", null);

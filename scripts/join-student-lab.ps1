@@ -26,6 +26,9 @@ param(
     [switch]$Rebuild,
 
     [Parameter(Mandatory = $false)]
+    [switch]$UpdateOnly,
+
+    [Parameter(Mandatory = $false)]
     [switch]$NoTray
 )
 
@@ -49,54 +52,59 @@ Write-Host "======================================================" -ForegroundC
 Write-Host "  SENKRON - Ogrenci Bilgisayari Hizli Kurulum (Test)  " -ForegroundColor Cyan
 Write-Host "======================================================" -ForegroundColor Cyan
 
-# 1. Interactive prompts if parameters omitted
-if ([string]::IsNullOrWhiteSpace($ServerUrl)) {
-    $ServerUrl = Read-Host "Ogretmen sunucu adresi (ornek: https://192.168.43.10:5443)"
-}
-$ServerUrl = $ServerUrl.Trim().TrimEnd("/")
-if ($ServerUrl -notmatch '^https://') {
-    $ServerUrl = "https://$ServerUrl"
-}
-if ($ServerUrl -notmatch ':\d+$') {
-    $ServerUrl = "${ServerUrl}:5443"
-}
-
-if ([string]::IsNullOrWhiteSpace($PairingCode)) {
-    $PairingCode = Read-Host "Paneldeki 12 haneli eslestirme kodu"
-}
-$PairingCode = $PairingCode.Trim()
-
-if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
-    $Thumbprint = Read-Host "Sertifika SHA-256 parmak izi (opsiyonel, bos birakmak icin Enter)"
-}
-$Thumbprint = $Thumbprint.Trim()
-
-# 2. Pre-flight TCP connectivity test to teacher laptop
-$uri = [Uri]$ServerUrl
-Write-Host "`nOgretmen sunucusuna baglanti kontrol ediliyor ($($uri.Host):$($uri.Port))..." -ForegroundColor Yellow
-$tcpOk = $false
-try {
-    $client = New-Object System.Net.Sockets.TcpClient
-    $async = $client.BeginConnect($uri.Host, $uri.Port, $null, $null)
-    if ($async.AsyncWaitHandle.WaitOne(3000, $false)) {
-        $client.EndConnect($async)
-        $tcpOk = $true
+if ($UpdateOnly) {
+    $Rebuild = $true
+    Write-Host "`nMevcut eslestirme korunarak Agent ve Tray guncelleniyor..." -ForegroundColor Yellow
+} else {
+    # 1. Interactive prompts if parameters omitted
+    if ([string]::IsNullOrWhiteSpace($ServerUrl)) {
+        $ServerUrl = Read-Host "Ogretmen sunucu adresi (ornek: https://192.168.43.10:5443)"
     }
-    $client.Close()
-} catch {
-    $tcpOk = $false
-}
+    $ServerUrl = $ServerUrl.Trim().TrimEnd("/")
+    if ($ServerUrl -notmatch '^https://') {
+        $ServerUrl = "https://$ServerUrl"
+    }
+    if ($ServerUrl -notmatch ':\d+$') {
+        $ServerUrl = "${ServerUrl}:5443"
+    }
 
-if (-not $tcpOk) {
-    throw @"
+    if ([string]::IsNullOrWhiteSpace($PairingCode)) {
+        $PairingCode = Read-Host "Paneldeki 12 haneli eslestirme kodu"
+    }
+    $PairingCode = $PairingCode.Trim()
+
+    if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
+        $Thumbprint = Read-Host "Sertifika SHA-256 parmak izi (opsiyonel, bos birakmak icin Enter)"
+    }
+    $Thumbprint = $Thumbprint.Trim()
+
+    # 2. Pre-flight TCP connectivity test to teacher laptop
+    $uri = [Uri]$ServerUrl
+    Write-Host "`nOgretmen sunucusuna baglanti kontrol ediliyor ($($uri.Host):$($uri.Port))..." -ForegroundColor Yellow
+    $tcpOk = $false
+    try {
+        $client = New-Object System.Net.Sockets.TcpClient
+        $async = $client.BeginConnect($uri.Host, $uri.Port, $null, $null)
+        if ($async.AsyncWaitHandle.WaitOne(3000, $false)) {
+            $client.EndConnect($async)
+            $tcpOk = $true
+        }
+        $client.Close()
+    } catch {
+        $tcpOk = $false
+    }
+
+    if (-not $tcpOk) {
+        throw @"
 Ogretmen bilgisayarina ulasilamadi ($($uri.Host):$($uri.Port))!
 Kontrol edin:
   1) Iki laptop da ayni telefon hotspot'una / Wi-Fi agina bagli mi?
   2) Ogretmen laptopunda start-teacher-panel.ps1 Yonetici olarak calisiyor mu?
   3) Ogretmen laptopunda TCP $($uri.Port) gelen guvenlik duvari kurali acik mi?
 "@
+    }
+    Write-Host "TCP baglantisi basarili ($($uri.Host):$($uri.Port))." -ForegroundColor Green
 }
-Write-Host "TCP baglantisi basarili ($($uri.Host):$($uri.Port))." -ForegroundColor Green
 
 # 3. Publish Agent & Tray if missing or -Rebuild specified
 if ($Rebuild -or -not (Test-Path $agentExeSrc)) {
@@ -140,16 +148,18 @@ if ([string]::IsNullOrWhiteSpace($studentSid)) {
 }
 Write-Host "`nAktif oturum kullanicisi: $studentAccountLabel (SID: $studentSid)" -ForegroundColor Cyan
 
-# 5. Install and pair SenkronAgent service via official install-agent.ps1
+# 5. Install (and pair unless -UpdateOnly) SenkronAgent service via official install-agent.ps1
 $installScript = Join-Path $PSScriptRoot "install-agent.ps1"
 $installParams = @{
-    SourceDir   = $agentPublishDir
-    InstallDir  = $installDir
-    ServerUrl   = $ServerUrl
-    PairingCode = $PairingCode
+    SourceDir  = $agentPublishDir
+    InstallDir = $installDir
 }
-if (-not [string]::IsNullOrWhiteSpace($Thumbprint)) {
-    $installParams["Thumbprint"] = $Thumbprint
+if (-not $UpdateOnly) {
+    $installParams["ServerUrl"] = $ServerUrl
+    $installParams["PairingCode"] = $PairingCode
+    if (-not [string]::IsNullOrWhiteSpace($Thumbprint)) {
+        $installParams["Thumbprint"] = $Thumbprint
+    }
 }
 & $installScript @installParams
 

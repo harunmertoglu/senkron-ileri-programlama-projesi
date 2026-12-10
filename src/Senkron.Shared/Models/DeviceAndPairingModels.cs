@@ -66,4 +66,9 @@ public sealed record TrayNotification
     public int? CountdownSeconds { get; init; }
     public string? CloseApplication { get; init; }
     public int? CloseProcessId { get; init; }
+    public string? ModeName { get; init; }
+    public bool? InternetAllowed { get; init; }
+    public DateTimeOffset? ExpiresAtUtc { get; init; }
+    public IReadOnlyList<string>? BlockedApplications { get; init; }
+    public bool IsStatusSync { get; init; }
 }
