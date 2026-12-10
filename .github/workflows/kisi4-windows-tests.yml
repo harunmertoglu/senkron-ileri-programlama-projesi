@@ -33,7 +33,11 @@ jobs:
           SENKRON_LIVE_WMI: '1'
         run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --filter FullyQualifiedName~LiveWindowsObservationTests --logger "console;verbosity=normal"
   applocker-live:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -16,6 +16,13 @@ function Invoke-Manage([string]$action) {
     & $ps -NoProfile -NonInteractive -File $manage -Action $action -DataDirectory $data -StudentSid $user.SID.Value -Browsers 'chrome.exe,msedge.exe'
     if ($LASTEXITCODE -ne 0) { throw "Manage-AppLocker $action failed." }
 }
+# Refresh the local computer policy only inside this disposable runner.
+function Sync-TestPolicy {
+    & gpupdate.exe /target:computer /force /wait:60
+    if ($LASTEXITCODE -ne 0) { throw 'Computer policy refresh failed.' }
+    & sc.exe query AppIDSvc
+    & sc.exe query AppID
+}
 function Test-Launch([string]$path, [bool]$shouldAllow, [int]$attempts = 1) {
     for ($attempt = 1; $attempt -le $attempts; $attempt++) {
     $launched = $false
@@ -69,6 +76,7 @@ try {
     Invoke-Manage 'Check'
     $applied = $true
     Invoke-Manage 'Apply'
+    Sync-TestPolicy
     Invoke-Manage 'Check'
     # Verify actual installed browser binaries as well, without launching them.
     foreach ($path in @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe")) {
@@ -88,8 +96,13 @@ try {
     Test-Launch $chrome $false 15
     Test-Launch $edge $false 5
     Test-Launch $allowed $true
+    # Prove real terminal binaries still run with the student token.
+    $terminal = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/d /c exit 0' -Credential $cred -WorkingDirectory $fixtures -PassThru -Wait
+    if ($terminal.ExitCode -ne 0) { throw 'Student terminal could not run.' }
+    Write-Host 'Actual student terminal launch verified.'
     Invoke-Manage 'Clear'
     $applied = $false
+    Sync-TestPolicy
     Start-Sleep -Seconds 5
     Test-Launch $chrome $true
     Test-Launch $edge $true
@@ -101,7 +114,7 @@ try {
     Get-WinEvent -LogName 'Microsoft-Windows-AppLocker/EXE and DLL' -MaxEvents 15 -ErrorAction SilentlyContinue | Select-Object TimeCreated, Id, Message | Format-List | Out-Host
     throw
 } finally {
-    if ($applied) { Invoke-Manage 'Clear' }
+    if ($applied) { Invoke-Manage 'Clear'; Sync-TestPolicy }
     if ($created) { Remove-LocalUser -Name $name }
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
