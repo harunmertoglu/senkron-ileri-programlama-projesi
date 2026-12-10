@@ -274,8 +274,16 @@ public sealed class PolicyOrchestrator
                     Severity = desired.HasAnyRestriction ? TrayNotificationSeverity.Warning : TrayNotificationSeverity.Info,
                     Title = $"Mod değişti: {desired.ModeName}",
                     Message = desired.InternetAllowed
-                        ? "İnternet erişimi açık."
-                        : "İnternet erişimi kısıtlandı. Yönetim bağlantısı aktif."
+                        ? (effectiveBlockedApps.Count > 0
+                            ? $"İnternet açık. Kısıtlı uygulamalar: {string.Join(", ", effectiveBlockedApps)}."
+                            : "İnternet erişimi açık.")
+                        : (effectiveBlockedApps.Count > 0
+                            ? $"İnternet erişimi ve {string.Join(", ", effectiveBlockedApps)} kısıtlandı."
+                            : "İnternet erişimi kısıtlandı. Yönetim bağlantısı aktif."),
+                    ModeName = desired.ModeName,
+                    InternetAllowed = effectiveInternetAllowed,
+                    ExpiresAtUtc = desired.ExpiresAtUtc,
+                    BlockedApplications = effectiveBlockedApps
                 }, cancellationToken);
             }
 
@@ -554,7 +562,11 @@ public sealed class PolicyOrchestrator
             {
                 Severity = TrayNotificationSeverity.Info,
                 Title = "Normal moda dönüldü",
-                Message = "Tüm Senkron kısıtlamaları kaldırıldı."
+                Message = "Tüm Senkron kısıtlamaları kaldırıldı.",
+                ModeName = "Normal",
+                InternetAllowed = true,
+                ExpiresAtUtc = null,
+                BlockedApplications = Array.Empty<string>()
             }, cancellationToken);
         }
 
