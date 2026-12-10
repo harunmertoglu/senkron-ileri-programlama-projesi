@@ -36,6 +36,7 @@ dotnet publish Senkron.Panel/Senkron.Panel.csproj -c Release -r win-x64 --self-c
 
 ## Geliştirme ve Test Rehberleri
 
+- **4 Windows Laptop + Telefon Hotspot Hızlı Test (1 Komutluk Betikler):** [docs/gelistirme/hotspot-test-rehberi.md](docs/gelistirme/hotspot-test-rehberi.md) (`scripts/start-teacher-panel.ps1`, `scripts/join-student-lab.ps1`, `scripts/cleanup-lab-test.ps1`)
 - **Sunucu, haberleşme ve panel kullanımı:** [docs/gelistirme/sunucu-ve-haberlesme.md](docs/gelistirme/sunucu-ve-haberlesme.md)
 - **Windows KVM VM kurulumu ve Firewall testleri:** [docs/gelistirme/kvm-windows-test-ortami.md](docs/gelistirme/kvm-windows-test-ortami.md)
 - **AppLocker/WMI, SQLite tamponu ve Tray kurulumu:** [docs/kisi4-durum.md](docs/kisi4-durum.md)
