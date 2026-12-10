@@ -21,6 +21,28 @@ $browserNames = @('chrome.exe', 'msedge.exe')
 $name = 'skci' + [guid]::NewGuid().ToString('N').Substring(0,10)
 $created = $false
 $serviceWasRunning = (Get-Service AppIDSvc).Status -eq 'Running'
+$restoreConverterDisabled = $false
+$converterPath = '\Microsoft\Windows\AppID\'
+
+function Initialize-TestAppLocker {
+    if (-not $serviceWasRunning) { Start-Service AppIDSvc }
+
+    # Hosted images may ship the registered converter disabled and the filter unloaded.
+    $converter = Get-ScheduledTask -TaskPath $converterPath -TaskName 'PolicyConverter' -ErrorAction SilentlyContinue
+    if ($converter -and $converter.State -eq 'Disabled') {
+        try {
+            Enable-ScheduledTask -InputObject $converter -ErrorAction Stop | Out-Null
+            $script:restoreConverterDisabled = $true
+            Write-Host 'Enabled the Windows AppLocker PolicyConverter task on the disposable test machine.'
+        } catch { Write-Warning $_.Exception.Message }
+    }
+
+    $identityTool = Join-Path $env:SystemRoot 'System32\appidtel.exe'
+    if (Test-Path -LiteralPath $identityTool) {
+        & $identityTool start | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Application Identity initialization returned $LASTEXITCODE." }
+    }
+}
 
 function Invoke-Manage([string]$action) {
     & $ps -NoProfile -NonInteractive -File $manage -Action $action -DataDirectory $data -StudentSid $sid -Browsers ($browserNames -join ',')
@@ -94,7 +116,7 @@ try {
 
     Invoke-LaunchTest $terminal 'Allowed'
     foreach ($target in $targets) { Invoke-LaunchTest $target.Path 'Allowed' }
-    if (-not $serviceWasRunning) { Start-Service AppIDSvc }
+    Initialize-TestAppLocker
     Invoke-Manage 'Check'
     Invoke-Manage 'Apply'
     Invoke-Manage 'Apply' # Reapplying the current rules must be idempotent.
@@ -118,6 +140,9 @@ try {
     throw
 } finally {
     if (Test-Path (Join-Path $data 'applocker-journal.json')) { Invoke-Manage 'Clear' }
+    if ($restoreConverterDisabled) {
+        Disable-ScheduledTask -TaskPath $converterPath -TaskName 'PolicyConverter' | Out-Null
+    }
     if ($created) { Remove-LocalUser -Name $name }
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
