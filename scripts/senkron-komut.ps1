@@ -27,6 +27,7 @@ $komutlar = [ordered]@{
     'ogretmen-baslat'  = @{ Kim = 'OGRETMEN'; Aciklama = 'git pull + gerekirse derleme; acik paneli kapatip hotspot IP adresinde yeniden baslatir.'; Ornek = '.\ogretmen-baslat  [IP]' }
     'ogrenci-katil'    = @{ Kim = 'OGRENCI';  Aciklama = 'git pull + Agent/Tray kurar, ogretmen paneline eslestirir, hazirlik sonucunu gosterir.'; Ornek = '.\ogrenci-katil  [ADRES KOD PARMAK-IZI]' }
     'ogrenci-guncelle' = @{ Kim = 'OGRENCI';  Aciklama = 'git pull + Agent/Tray yeniden derlenip kurulur; eslestirme korunur.'; Ornek = '.\ogrenci-guncelle' }
+    'ogrenci-sunucu-degistir' = @{ Kim = 'OGRENCI'; Aciklama = 'Ogretmenin IP adresi degistiyse eslestirmeyi koruyarak yeni adrese gecer.'; Ornek = '.\ogrenci-sunucu-degistir  YENI-IP' }
     'ogrenci-durum'    = @{ Kim = 'OGRENCI';  Aciklama = 'Hizmet, surum, hazirlik (yonetici/firewall/acilis engeli), mod ve Tray durumunu gosterir.'; Ornek = '.\ogrenci-durum' }
     'internet-geri-ac' = @{ Kim = 'OGRENCI';  Aciklama = 'ACIL: Ogretmen kapali olsa bile tum Senkron kisitlamalarini kaldirir.'; Ornek = '.\internet-geri-ac' }
     'test-temizle'     = @{ Kim = 'HERKES';   Aciklama = 'Test bitince her seyi siler: Agent, Tray, veri klasoru, 5443 kurali.'; Ornek = '.\test-temizle' }
@@ -169,6 +170,29 @@ switch ($Komut) {
         } else {
             Write-Host "SURUM: Kurulu Agent depodaki kodla ayni ($depoCommit)." -ForegroundColor Green
         }
+    }
+
+    'ogrenci-sunucu-degistir' {
+        if (-not (Test-Path (Join-Path $agentInstallDir 'Senkron.Agent.exe'))) {
+            Write-Host 'Senkron Agent kurulu degil. Once .\ogrenci-katil calistirin.' -ForegroundColor Red
+            exit 1
+        }
+        $adres = $Arg1
+        if (-not $adres) { $adres = Read-Host 'Ogretmen panelinin yeni IP adresi (ornek 192.168.43.10)' }
+        # Run from the install folder so the installed appsettings.json (data folder etc.) is used.
+        Push-Location $agentInstallDir
+        try { $out = & (Join-Path $agentInstallDir 'Senkron.Agent.exe') --set-server $adres 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
+        finally { Pop-Location }
+        $out | Where-Object { $_ -notmatch '^\s*(info|warn|dbug):|^\s{6}' } | ForEach-Object { Write-Host $_ }
+        if ($code -eq 3) { exit 0 }
+        if ($code -ne 0) {
+            Write-Host 'Adres DEGISTIRILMEDI. Ogretmen panelinin acik oldugunu ve IP adresini kontrol edin.' -ForegroundColor Red
+            Write-Host 'Sinav kisitlamasi suruyorsa yeni adrese ulasilamaz: sure dolunca tekrar deneyin (acil durumda .\internet-geri-ac).' -ForegroundColor Yellow
+            exit 1
+        }
+        Write-Host 'Agent hizmeti yeni adrese baglanmak icin yeniden baslatiliyor...' -ForegroundColor Yellow
+        Restart-Service -Name 'SenkronAgent'
+        Write-Host 'Tamam. Ogretmen panelinde bu bilgisayar birkac saniye icinde cevrimici gorunmeli.' -ForegroundColor Green
     }
 
     'internet-geri-ac' {

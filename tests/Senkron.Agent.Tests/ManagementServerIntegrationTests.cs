@@ -279,6 +279,100 @@ public sealed class ManagementServerIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ChangingServerAddress_KeepsPairingAndReconnectsAtNewAddress()
+    {
+        // Teacher laptop got a new IP from the hotspot: the same panel (same certificate)
+        // now listens elsewhere. Students must follow without re-pairing.
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        using var agent = new TestAgent(Path.Combine(folder.Path, "agent"), reconnectDelaysSeconds: [0]);
+
+        string deviceId;
+        await using (var oldAddress = await StartServerAsync(folder, certificate, TimeProvider.System))
+        {
+            var registry = oldAddress.Services.GetRequiredService<DeviceRegistry>();
+            deviceId = await agent.PairAsync(GetServerAddress(oldAddress), registry.GeneratePairingCode(), thumbprint, deadline.Token);
+            await oldAddress.StopAsync(deadline.Token);
+        }
+
+        await using var newAddress = await StartServerAsync(folder, certificate, TimeProvider.System);
+        var port = new Uri(GetServerAddress(newAddress)).Port;
+
+        var result = await agent.ServerAddress.ChangeAsync($"127.0.0.1:{port}", deadline.Token);
+
+        Assert.True(result.Success, result.Message);
+        Assert.True(result.Changed);
+        var saved = await agent.Identity.LoadAsync(deadline.Token);
+        var again = await agent.ServerAddress.ChangeAsync($"https://127.0.0.1:{port}/", deadline.Token);
+        Assert.True(again.Success && !again.Changed, again.Message);
+        Assert.Equal($"https://127.0.0.1:{port}", saved!.ServerUrl);
+        Assert.Equal(deviceId, saved.DeviceId);
+
+        await agent.Worker.StartAsync(deadline.Token);
+        try
+        {
+            var registry = newAddress.Services.GetRequiredService<DeviceRegistry>();
+            await WaitForAsync(() => registry.GetDevices().Single(d => d.DeviceId == deviceId).ConnectionStatus
+                == DeviceConnectionStatus.Online, deadline.Token);
+        }
+        finally
+        {
+            await agent.Worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task ChangingServerAddress_RefusesServerWithDifferentCertificate()
+    {
+        using var folder = new TempDirectory();
+        using var teacherCertificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var impostorCertificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var agent = new TestAgent(Path.Combine(folder.Path, "agent"));
+
+        string originalUrl;
+        await using (var teacher = await StartServerAsync(folder, teacherCertificate, TimeProvider.System))
+        {
+            originalUrl = GetServerAddress(teacher);
+            await agent.PairAsync(originalUrl, teacher.Services.GetRequiredService<DeviceRegistry>().GeneratePairingCode(),
+                teacherCertificate.GetCertHashString(HashAlgorithmName.SHA256), deadline.Token);
+        }
+
+        using var impostorFolder = new TempDirectory();
+        await using var impostor = await StartServerAsync(impostorFolder, impostorCertificate, TimeProvider.System);
+
+        var result = await agent.ServerAddress.ChangeAsync(GetServerAddress(impostor), deadline.Token);
+
+        Assert.False(result.Success);
+        Assert.Contains("sertifika", result.Message);
+        Assert.Equal(originalUrl.TrimEnd('/'), (await agent.Identity.LoadAsync(deadline.Token))!.ServerUrl);
+    }
+
+    [Fact]
+    public async Task ChangingServerAddress_LeavesPairingUntouchedWhenNothingAnswers()
+    {
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var agent = new TestAgent(Path.Combine(folder.Path, "agent"));
+
+        string originalUrl;
+        await using (var teacher = await StartServerAsync(folder, certificate, TimeProvider.System))
+        {
+            originalUrl = GetServerAddress(teacher);
+            await agent.PairAsync(originalUrl, teacher.Services.GetRequiredService<DeviceRegistry>().GeneratePairingCode(),
+                certificate.GetCertHashString(HashAlgorithmName.SHA256), deadline.Token);
+        }
+
+        var result = await agent.ServerAddress.ChangeAsync($"https://127.0.0.1:{GetFreePort()}", deadline.Token);
+
+        Assert.False(result.Success);
+        Assert.Equal(originalUrl.TrimEnd('/'), (await agent.Identity.LoadAsync(deadline.Token))!.ServerUrl);
+    }
+
     private static int GetFreePort()
     {
         var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
@@ -482,7 +576,12 @@ public sealed class ManagementServerIntegrationTests
                 NullLogger<PolicyOrchestrator>.Instance);
             Worker = new AgentConnectionWorker(identity, Orchestrator, events, options, clock,
                 NullLogger<AgentConnectionWorker>.Instance);
+            Identity = identity;
+            ServerAddress = new ServerAddressChanger(identity, NullLogger<ServerAddressChanger>.Instance);
         }
+
+        public IAgentIdentityStore Identity { get; }
+        public ServerAddressChanger ServerAddress { get; }
 
         public PairingClient Pairing { get; }
         public PolicyOrchestrator Orchestrator { get; }

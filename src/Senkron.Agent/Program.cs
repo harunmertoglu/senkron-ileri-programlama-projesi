@@ -43,6 +43,7 @@ static void ConfigureAgentServices(IServiceCollection services, IConfiguration c
     services.AddSingleton<IAgentIdentityStore, FileAgentIdentityStore>();
     services.AddSingleton<IAgentStateStore, FileAgentStateStore>();
     services.AddSingleton<PairingClient>();
+    services.AddSingleton<ServerAddressChanger>();
     services.AddSingleton<IManagementConnectivityProbe, HttpManagementConnectivityProbe>();
 
     // Kişi 4 providers: IFEO launch blocking + WMI safety net, student notifications and durable event queue
@@ -124,6 +125,21 @@ static async Task<int> RunCliCommandAsync(string[] cliArgs)
             }
 
             return 1;
+        }
+
+        case "--set-server":
+        {
+            var address = GetArg(cliArgs, "--set-server");
+            if (string.IsNullOrWhiteSpace(address))
+            {
+                Console.Error.WriteLine("Usage: Senkron.Agent --set-server <ip | https://ip:port>");
+                return 2;
+            }
+
+            var result = await sp.GetRequiredService<ServerAddressChanger>().ChangeAsync(address);
+            Console.WriteLine(result.Message);
+            // 0 = changed, 3 = already at that address (nothing to restart), 1 = refused.
+            return !result.Success ? 1 : result.Changed ? 0 : 3;
         }
 
         case "--recover":
@@ -251,6 +267,7 @@ static void PrintHelp()
         Kullanım:
           Senkron.Agent                                                   Hizmet / konsol modunda çalıştırır
           Senkron.Agent --pair --server <https://ip:port> --code <KOD>    Tek kullanımlık kod ile eşleştirir ve TLS sertifikasını pinler
+          Senkron.Agent --set-server <ip | https://ip:port>               Öğretmenin IP'si değiştiyse eşleştirmeyi koruyarak yeni adrese taşır (sertifika doğrulanır)
           Senkron.Agent --status                                          Cihaz kimliği, hazırlık ve aktif politika durumunu gösterir
           Senkron.Agent --recover                                         Sunucuya ihtiyaç duymadan tüm Senkron kısıtlamalarını geri alır
           Senkron.Agent --test-firewall --server-ip <ip> [--port 5443] [--duration 30]

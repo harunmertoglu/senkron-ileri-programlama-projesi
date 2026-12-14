@@ -26,6 +26,7 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 | Öğretmen | `.\ogretmen-baslat [IP]` | `git pull` + gerekirse derleme; açık paneli kapatıp hotspot IP adresinde yeniden başlatır, gelen TCP 5443 portunu açar |
 | Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | `git pull` + Agent/Tray kurar, panele eşleştirir, hazırlık durumunu gösterir |
 | Öğrenci | `.\ogrenci-guncelle` | `git pull` + Agent/Tray'i yeniden derleyip kurar (eşleştirme korunur) |
+| Öğrenci | `.\ogrenci-sunucu-degistir YENI-IP` | Öğretmenin IP'si değiştiyse eşleştirmeyi koruyarak yeni adrese geçer (sertifika doğrulanır) |
 | Öğrenci | `.\ogrenci-durum` | Hizmet, Agent sürümü, hazırlık kontrolleri, aktif mod ve Tray durumunu gösterir |
 | Öğrenci | `.\internet-geri-ac` | **Acil:** öğretmen kapalı olsa bile tüm kısıtlamaları kaldırır |
 | Herkes | `.\test-temizle` | Test sonrası her şeyi kaldırır (onay ister) |
@@ -34,7 +35,7 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 ## Geliştirici Komutları
 
 ```bash
-# Tüm çözümü derle ve 65 otomatik testi çalıştır:
+# Tüm çözümü derle ve 80 otomatik testi çalıştır:
 dotnet build Senkron.slnx
 dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --no-build
 

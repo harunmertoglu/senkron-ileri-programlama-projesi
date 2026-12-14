@@ -9,6 +9,7 @@ Ethernet kablosu olmadan, **1 Öğretmen + 3 Öğrenci Windows laptopu** ve **1 
 | Öğretmen | `.\ogretmen-baslat [IP]` | `git pull` yapar, kod değiştiyse paneli yeniden derler, açık paneli kapatıp hotspot IP adresinde yeniden başlatır, gelen TCP 5443 portunu açar. |
 | Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | `git pull` yapar, Agent + Tray kurar, öğretmen paneline eşleştirir ve sonunda hazırlık durumunu gösterir. |
 | Öğrenci | `.\ogrenci-guncelle` | `git pull` yapar, Agent + Tray'i yeniden derleyip kurar; eşleştirme korunur. |
+| Öğrenci | `.\ogrenci-sunucu-degistir YENI-IP` | Öğretmen laptopu hotspot'tan **farklı bir IP** aldıysa öğrenciyi yeni adrese taşır. Eşleştirme ve sabitlenmiş sertifika korunur; yeni adresteki sunucu aynı sertifikayı göstermezse hiçbir şey değişmez. |
 | Öğrenci | `.\ogrenci-durum` | Hizmet, Agent sürümü (depodaki kodla aynı mı), hazırlık (yönetici / güvenlik duvarı / açılış engeli), aktif mod ve Tray durumunu gösterir. |
 | Öğrenci | `.\internet-geri-ac` | **ACİL:** Öğretmen kapalı olsa bile tüm Senkron kısıtlamalarını kaldırır. |
 | Herkes | `.\test-temizle` | Test bitince Agent, Tray, veri klasörü ve 5443 kuralını siler (onay ister). |
@@ -97,6 +98,21 @@ Bu betik otomatik olarak:
 | **6** | **Yetki İptali:** **Cihaz Ekle** sekmesinden bir cihazın yetkisini 2 adımla iptal et. | Cihazın bağlantısı anında kesilir ve tekrar bağlanamaz. |
 
 ---
+
+## Bilgisayarlar Kapatılıp Açılınca
+
+Yeniden eşleştirme **gerekmez**; iki taraf da kaldığı yerden devam eder.
+
+| Olay | Ne olur? |
+| :--- | :--- |
+| Öğrenci bilgisayarı açılır | Agent hizmeti oturum açılmadan başlar, panele kendiliğinden bağlanır; Tray öğrenci oturum açınca (pilde de) açılır. |
+| Sınav sürerken öğrenci yeniden başlatır | Açılışta kısıtlamalar yeniden uygulanır; bitiş saati **uzamaz**, süre dolunca kalkar. |
+| Sınav süresi öğrenci kapalıyken dolar | Açılışta kısıtlamalar kaldırılır, Normal moda dönülür. |
+| Öğretmen bilgisayarı yeniden başlar | `.\ogretmen-baslat` ile paneli açıp giriş yapın. Cihazlar, parola, modlar ve geçmiş korunur; sertifika aynı kalır. Öğrenciler panel açıldıktan birkaç saniye sonra kendiliğinden bağlanır. |
+| Panel kapalıyken sınav sürüyor | Öğrencilerde devam eder ve süre dolunca kendiliğinden kalkar; süresi dolmuş sınav panel açılınca yeniden gönderilmez. |
+| Öğretmenin IP adresi değişti | Öğrenciler eski adrese bağlanmaya çalışır. Her öğrencide `.\ogrenci-sunucu-degistir YENI-IP` çalıştırın (sınav kısıtlaması yokken). |
+
+> İpucu: Telefon hotspot'u aynı cihaza genelde aynı IP'yi verir. Gösterimden önce `ogretmen-baslat`ın gösterdiği IP'nin eşleştirmedekiyle aynı olduğunu kontrol edin.
 
 ## 4. Acil Kurtarma ve Test Sonrası Temizlik
 
