@@ -33,7 +33,9 @@ public sealed class WmiProcessSnapshotSource(IOptions<AgentOptions> options) : I
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var sid = options.Value.StudentSid;
         if (string.IsNullOrWhiteSpace(sid)) throw new InvalidOperationException("A dedicated student SID must be configured locally.");
-        using var query = new ManagementObjectSearcher("SELECT ProcessId, SessionId, Name, ExecutablePath, CreationDate FROM Win32_Process WHERE SessionId > 0");
+        // Handle is Win32_Process's key: without it the returned objects have no path and
+        // GetOwnerSid cannot be invoked on them ("Operation is not valid due to the current state").
+        using var query = new ManagementObjectSearcher("SELECT Handle, ProcessId, SessionId, Name, ExecutablePath, CreationDate FROM Win32_Process WHERE SessionId > 0");
         using var result = query.Get();
         var list = new List<ObservedProcess>();
         foreach (ManagementObject p in result)
@@ -46,7 +48,7 @@ public sealed class WmiProcessSnapshotSource(IOptions<AgentOptions> options) : I
                 // A process can exit between the query and the ownership call.
                 ManagementBaseObject? owner;
                 try { owner = p.InvokeMethod("GetOwnerSid", null, null); }
-                catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound) { continue; }
+                catch (ManagementException ex) when (ex.ErrorCode is ManagementStatus.NotFound or ManagementStatus.AccessDenied) { continue; }
                 using var owned = owner;
                 if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
                     !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;

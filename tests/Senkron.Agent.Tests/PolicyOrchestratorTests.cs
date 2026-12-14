@@ -234,6 +234,17 @@ public sealed class PolicyOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task Heartbeat_ExplainsWhyWmiSafetyNetIsUnavailable()
+    {
+        _appProvider.Availability = new AppRestrictionAvailability(true, false, "WMI unavailable: A dedicated student SID must be configured locally.");
+
+        var heartbeat = await CreateOrchestrator().BuildHeartbeatAsync();
+
+        Assert.True(heartbeat.Readiness.LaunchBlockingAvailable);
+        Assert.Contains("student SID", heartbeat.Readiness.ReadinessWarning);
+    }
+
+    [Fact]
     public async Task Repairing_DoesNotLiftActiveExamRestrictionBeforeDeadline()
     {
         var deadline = _clock.GetUtcNow().AddMinutes(30);

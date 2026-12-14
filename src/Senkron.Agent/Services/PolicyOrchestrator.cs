@@ -400,10 +400,17 @@ public sealed class PolicyOrchestrator
                 problems.Add("Agent is not running with Administrator privileges.");
             if (!fwAvailable)
                 problems.Add($"Firewall provider unavailable: {fwDetail}");
-            if (!launchBlockingAvailable)
-                problems.Add($"Launch blocking (IFEO) unavailable: {apps.Detail}");
-            if (!wmiAvailable)
-                problems.Add("WMI safety net unavailable; restricted apps that start are not closed.");
+            // apps.Detail carries the provider's reason (foreign IFEO entry, missing student SID, WMI error...).
+            if (!launchBlockingAvailable || !wmiAvailable)
+            {
+                var missing = (launchBlockingAvailable, wmiAvailable) switch
+                {
+                    (false, false) => "Launch blocking (IFEO) and WMI safety net unavailable",
+                    (false, true) => "Launch blocking (IFEO) unavailable",
+                    _ => "WMI safety net unavailable; restricted apps that start are not closed"
+                };
+                problems.Add($"{missing}: {apps.Detail}");
+            }
             var warning = problems.Count == 0 ? null : string.Join(" ", problems);
 
             return new DeviceHeartbeat
