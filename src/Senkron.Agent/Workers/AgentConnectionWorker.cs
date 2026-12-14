@@ -248,22 +248,36 @@ public sealed class AgentConnectionWorker : BackgroundService
     private async Task FlushEventsAsync(HubConnection connection, CancellationToken stoppingToken)
     {
         const int batchSize = 50;
-        var batch = await _eventCollector.DequeueBatchAsync(batchSize, stoppingToken);
-        if (batch.Count == 0)
+        var queued = await _eventCollector.DequeueBatchAsync(batchSize, stoppingToken);
+        if (queued.Count == 0)
             return;
 
         try
         {
-            var acked = await connection.InvokeAsync<int>(nameof(ISenkronHub.SyncEventsAsync), batch, stoppingToken);
+            var identity = await _identityStore.LoadAsync(stoppingToken);
+            if (identity is null || !identity.IsComplete)
+                return;
+
+            var batch = EventBatch.Prepare(queued, identity.DeviceId);
+            if (batch.ToDiscard.Count > 0)
+            {
+                _logger.LogInformation("Discarding {Count} buffered events recorded under an earlier pairing.", batch.ToDiscard.Count);
+                await _eventCollector.AcknowledgeAsync(batch.ToDiscard, stoppingToken);
+            }
+
+            if (batch.ToSend.Count == 0)
+                return;
+
+            var acked = await connection.InvokeAsync<int>(nameof(ISenkronHub.SyncEventsAsync), batch.ToSend, stoppingToken);
             if (acked > 0)
             {
-                var ids = batch.Take(acked).Select(e => e.EventId).ToList();
+                var ids = batch.ToSend.Take(acked).Select(e => e.EventId).ToList();
                 await _eventCollector.AcknowledgeAsync(ids, stoppingToken);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not sync {Count} buffered events; will retry.", batch.Count);
+            _logger.LogWarning(ex, "Could not sync {Count} buffered events; will retry.", queued.Count);
         }
     }
 

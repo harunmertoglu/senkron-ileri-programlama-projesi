@@ -19,5 +19,7 @@ $account = "$env:COMPUTERNAME\$($user.Name)"
 $action = New-ScheduledTaskAction -Execute (Join-Path $dest 'Senkron.Tray.exe')
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $account
 $taskPrincipal = New-ScheduledTaskPrincipal -UserId $account -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName 'SenkronStudentTray' -Action $action -Trigger $trigger -Principal $taskPrincipal -Force | Out-Null
+# Default task settings never start on battery; laptops would silently get no tray.
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName 'SenkronStudentTray' -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Tray registered for $account. Sign out/in to start. Student SID: $($user.SID.Value)"

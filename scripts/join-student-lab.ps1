@@ -199,14 +199,34 @@ if (Test-Path $appSettingsPath) {
     (Get-Service -Name "SenkronAgent").WaitForStatus("Running", [TimeSpan]::FromSeconds(15))
 }
 
-# 7. Copy and start Senkron.Tray in the current desktop session (for live notifications)
+# 7. Install Senkron.Tray and start it on the student's desktop through a logon task.
+#    The task starts the tray at every sign-in (also on battery: the default task settings
+#    silently queue it on laptops), without administrator rights, and in the student's own
+#    desktop session even when this script runs elevated or over a remote shell.
 if (-not $NoTray -and (Test-Path $trayExeSrc)) {
     Get-Process -Name "Senkron.Tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $trayInstallDir -Force | Out-Null
     Copy-Item -Path "$trayPublishDir\*" -Destination $trayInstallDir -Recurse -Force
     $trayExeInstalled = Join-Path $trayInstallDir "Senkron.Tray.exe"
-    Start-Process -FilePath $trayExeInstalled
-    Write-Host "Senkron.Tray baslatildi (bildirim penceresi acildi)." -ForegroundColor Green
+
+    $trayTask = "SenkronStudentTray"
+    $action = New-ScheduledTaskAction -Execute $trayExeInstalled
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $studentAccountLabel
+    $taskPrincipal = New-ScheduledTaskPrincipal -UserId $studentAccountLabel -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName $trayTask -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $trayTask
+
+    $trayProcess = $null
+    for ($i = 0; $i -lt 10 -and -not $trayProcess; $i++) {
+        Start-Sleep -Milliseconds 500
+        $trayProcess = Get-Process -Name "Senkron.Tray" -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if ($trayProcess) {
+        Write-Host "Senkron.Tray baslatildi ve oturum acilisina eklendi ($studentAccountLabel)." -ForegroundColor Green
+    } else {
+        Write-Warning "Senkron.Tray baslatilamadi. Ogrenci oturumu acik mi? Gorev: $trayTask"
+    }
 }
 
 # 8. Show the installed agent's readiness, so a problem is visible here and not only on the panel
