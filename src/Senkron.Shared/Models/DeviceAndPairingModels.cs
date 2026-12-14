@@ -23,12 +23,12 @@ public sealed record DeviceReadiness
 {
     public bool IsRunningAsAdministrator { get; init; }
     public bool FirewallApiAvailable { get; init; }
-    public bool AppLockerAvailable { get; init; }
+    public bool LaunchBlockingAvailable { get; init; }
     public bool WmiAvailable { get; init; }
     public string? ReadinessWarning { get; init; }
 
     public bool IsReadyForExam =>
-        IsRunningAsAdministrator && FirewallApiAvailable && AppLockerAvailable;
+        IsRunningAsAdministrator && FirewallApiAvailable && LaunchBlockingAvailable;
 }
 
 public sealed record DeviceHeartbeat

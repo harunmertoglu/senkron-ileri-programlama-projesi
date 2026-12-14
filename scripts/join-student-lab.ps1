@@ -3,7 +3,7 @@
     One-command setup for a Student Windows laptop during Wi-Fi / Phone Hotspot testing.
     Tests connectivity to the teacher server, publishes Agent & Tray if needed,
     installs & pairs SenkronAgent, configures the logged-in user's SID for WMI/Tray
-    (keeping AppLocker safely disabled by default on personal laptops), and starts Senkron.Tray.
+    and starts Senkron.Tray. Browser launches are blocked with IFEO (no AppLocker needed).
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\join-student-lab.ps1 `
       -ServerUrl https://192.168.43.10:5443 -PairingCode A1B2C3D4E5F6 -Thumbprint <SHA256>
@@ -18,9 +18,6 @@ param(
 
     [Parameter(Mandatory = $false)]
     [string]$Thumbprint,
-
-    [Parameter(Mandatory = $false)]
-    [switch]$EnableAppLocker,
 
     [Parameter(Mandatory = $false)]
     [switch]$Rebuild,
@@ -163,20 +160,24 @@ if (-not $UpdateOnly) {
 }
 & $installScript @installParams
 
-# 6. Configure AppLockerStudentSid + safe AppLocker default in installed appsettings.json
+# 6. Configure StudentSid (WMI safety net + Tray pipe) and the blocked-app notifier in installed appsettings.json
 $appSettingsPath = Join-Path $installDir "appsettings.json"
 if (Test-Path $appSettingsPath) {
     $json = Get-Content -Path $appSettingsPath -Raw | ConvertFrom-Json
     if (-not $json.SenkronAgent) {
         $json | Add-Member -MemberType NoteProperty -Name "SenkronAgent" -Value ([PSCustomObject]@{})
     }
-    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "AppLockerStudentSid" -Value $studentSid -Force
-    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "EnableAppLocker" -Value ([bool]$EnableAppLocker) -Force
+    # Settings from the retired AppLocker backend are removed so they cannot confuse later readers.
+    foreach ($legacy in @("AppLockerStudentSid", "EnableAppLocker")) {
+        if ($json.SenkronAgent.PSObject.Properties[$legacy]) { $json.SenkronAgent.PSObject.Properties.Remove($legacy) }
+    }
+    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "StudentSid" -Value $studentSid -Force
     $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "AllowWmiFallback" -Value $true -Force
+    $json.SenkronAgent | Add-Member -MemberType NoteProperty -Name "BlockedAppNotifierPath" -Value (Join-Path $trayInstallDir "Senkron.Tray.exe") -Force
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($appSettingsPath, ($json | ConvertTo-Json -Depth 10), $utf8NoBom)
 
-    Write-Host "appsettings.json guncellendi (SID=$studentSid, EnableAppLocker=$([bool]$EnableAppLocker))." -ForegroundColor Green
+    Write-Host "appsettings.json guncellendi (SID=$studentSid)." -ForegroundColor Green
     Write-Host "SenkronAgent hizmeti yeni ayarlarla yeniden baslatiliyor..." -ForegroundColor Yellow
     Restart-Service -Name "SenkronAgent"
     (Get-Service -Name "SenkronAgent").WaitForStatus("Running", [TimeSpan]::FromSeconds(15))

@@ -24,10 +24,29 @@ public sealed class AgentOptions
     /// </summary>
     public bool UseSimulatedFirewall { get; set; }
 
-    // Local administrator opt-in: exact SID of the dedicated standard lab account.
-    public string? AppLockerStudentSid { get; set; }
-    public bool EnableAppLocker { get; set; }
+    /// <summary>
+    /// SID of the student account whose session is observed (WMI) and notified (Tray pipe).
+    /// </summary>
+    public string? StudentSid { get; set; }
+
+    /// <summary>
+    /// When launch blocking (IFEO) cannot be applied, close restricted apps after they start (WMI).
+    /// </summary>
     public bool AllowWmiFallback { get; set; } = true;
+
+    /// <summary>
+    /// Program Windows starts instead of a blocked application; it tells the student why.
+    /// Defaults to the installed Senkron.Tray.
+    /// </summary>
+    public string? BlockedAppNotifierPath { get; set; }
+
+    public string ResolveBlockedAppNotifierCommand()
+    {
+        var path = !string.IsNullOrWhiteSpace(BlockedAppNotifierPath)
+            ? BlockedAppNotifierPath
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Senkron", "Tray", "Senkron.Tray.exe");
+        return $"\"{path}\" {Senkron.Shared.Contracts.BlockedLaunch.Argument}";
+    }
 
 
     public string ResolveDataDirectory()

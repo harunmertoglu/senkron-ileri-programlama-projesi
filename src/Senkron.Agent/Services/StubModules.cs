@@ -74,7 +74,7 @@ public sealed class HttpManagementConnectivityProbe : IManagementConnectivityPro
 }
 
 /// <summary>
-/// Default No-Op app restriction provider until Kişi 4's AppLocker/WMI provider is integrated.
+/// Default No-Op app restriction provider for isolated agent tests.
 /// </summary>
 public sealed class NoOpAppRestrictionProvider : IAppRestrictionProvider
 {
@@ -99,13 +99,13 @@ public sealed class NoOpAppRestrictionProvider : IAppRestrictionProvider
 
         return Task.FromResult(AppRestrictionResult.Ok(
             AppRestrictionMode.None,
-            $"App restriction stub accepted {blockedApplications.Count} app(s); awaiting AppLocker/WMI module."));
+            $"App restriction stub accepted {blockedApplications.Count} app(s); no launch blocking or WMI module configured."));
     }
 
     public Task<AppRestrictionResult> ClearRestrictionsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(AppRestrictionResult.Ok(AppRestrictionMode.None, "Application restrictions cleared (stub)."));
 
-    public Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+    public Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult((false, false));
 }
 

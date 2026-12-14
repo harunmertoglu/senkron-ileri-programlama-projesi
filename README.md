@@ -10,7 +10,7 @@
 |---|---|---|
 | `Senkron.Panel` | **Kişi 1** | Öğretim görevlisi WPF (MVVM) yönetim paneli ve gömülü Kestrel/TLS sunucu barındırıcısı (`PanelHost`) |
 | `src/Senkron.Server` | **Kişi 2** | SignalR yönetim sunucusu (`ManagementHub`), cihaz eşleştirme/iptal, PBKDF2 parola doğrulama, komut takibi ve SQLite kalıcılığı |
-| `src/Senkron.Agent` | **Kişi 3 & 4** | Yönetici yetkili Windows Hizmeti (`.NET Worker Service`): TLS pinlemeli SignalR istemcisi, politika orkestratörü, sınav süresi/yeniden başlatma dayanıklılığı, Windows Defender Firewall API internet kısıtlaması (Kişi 3) + AppLocker/WMI uygulama kısıtlama, yerel SQLite olay tamponu ve Named Pipe bildirimleri (Kişi 4) |
+| `src/Senkron.Agent` | **Kişi 3 & 4** | Yönetici yetkili Windows Hizmeti (`.NET Worker Service`): TLS pinlemeli SignalR istemcisi, politika orkestratörü, sınav süresi/yeniden başlatma dayanıklılığı, Windows Defender Firewall API internet kısıtlaması (Kişi 3) + IFEO açılış engelleme ve WMI güvenlik ağı ile uygulama kısıtlama, yerel SQLite olay tamponu ve Named Pipe bildirimleri (Kişi 4) |
 | `src/Senkron.Tray` | **Kişi 4** | Öğrenci oturumunda çalışan, yalnızca `LocalSystem` sahipli Named Pipe bildirimlerini kabul eden yardımcı uygulama |
 | `src/Senkron.Shared` | **Ortak** | Komut, politika, cihaz durumu, eşleştirme ve etkinlik DTO'ları; SignalR (`ISenkronHub` / `ISenkronClient`) ve modül arayüzleri |
 | `tools/Senkron.MockServer` | **Test Aracı** | Bağımsız Agent denemeleri için konsoldan yönetilen HTTPS + SignalR test sunucusu |
@@ -34,7 +34,7 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 ## Geliştirici Komutları
 
 ```bash
-# Tüm çözümü derle ve 26 otomatik testi çalıştır:
+# Tüm çözümü derle ve 54 otomatik testi çalıştır:
 dotnet build Senkron.slnx
 dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --no-build
 
@@ -53,4 +53,4 @@ dotnet publish Senkron.Panel/Senkron.Panel.csproj -c Release -r win-x64 --self-c
 - **4 Windows Laptop + Telefon Hotspot Hızlı Test (1 Komutluk Betikler):** [docs/gelistirme/hotspot-test-rehberi.md](docs/gelistirme/hotspot-test-rehberi.md) (`scripts/start-teacher-panel.ps1`, `scripts/join-student-lab.ps1`, `scripts/cleanup-lab-test.ps1`)
 - **Sunucu, haberleşme ve panel kullanımı:** [docs/gelistirme/sunucu-ve-haberlesme.md](docs/gelistirme/sunucu-ve-haberlesme.md)
 - **Windows KVM VM kurulumu ve Firewall testleri:** [docs/gelistirme/kvm-windows-test-ortami.md](docs/gelistirme/kvm-windows-test-ortami.md)
-- **AppLocker/WMI, SQLite tamponu ve Tray kurulumu:** [docs/kisi4-durum.md](docs/kisi4-durum.md)
+- **Uygulama engelleme (IFEO + WMI, AppLocker neden kullanılmıyor), SQLite tamponu ve Tray kurulumu:** [docs/kisi4-durum.md](docs/kisi4-durum.md)

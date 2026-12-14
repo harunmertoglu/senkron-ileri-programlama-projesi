@@ -112,6 +112,7 @@ public sealed class BrowserActivityWorker(
         => events.RecordAsync(new ActivityEvent
         {
             DeviceId = device, SessionId = session, EventType = type,
-            ApplicationName = p.Name, Summary = $"{p.Name}: {type}"
+            ApplicationName = p.Name,
+            Summary = p.ImageName is null ? $"{p.Name}: {type}" : $"{p.Name} (yeniden adlandırılmış: {p.ImageName}): {type}"
         }, ct);
 }

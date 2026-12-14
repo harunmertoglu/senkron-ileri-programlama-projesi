@@ -19,10 +19,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="ApplicationControl/Manage-AppLocker.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\Senkron.Shared\Senkron.Shared.csproj" />
   </ItemGroup>
 </Project>

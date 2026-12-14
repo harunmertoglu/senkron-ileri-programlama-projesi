@@ -18,7 +18,7 @@ public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger, IOptions<
 
     public async Task NotifyAsync(TrayNotification notification, CancellationToken ct = default)
     {
-        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(options.Value.AppLockerStudentSid)) return;
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(options.Value.StudentSid)) return;
         await _gate.WaitAsync(ct);
         try
         {
@@ -28,7 +28,7 @@ public sealed class PipeTrayNotifier(ILogger<PipeTrayNotifier> logger, IOptions<
             acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
                 PipeAccessRights.FullControl, AccessControlType.Deny));
             acl.SetOwner(WindowsIdentity.GetCurrent().User!);
-            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(options.Value.AppLockerStudentSid),
+            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(options.Value.StudentSid),
                 PipeAccessRights.Read, AccessControlType.Allow));
             acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!,
                 PipeAccessRights.FullControl, AccessControlType.Allow));

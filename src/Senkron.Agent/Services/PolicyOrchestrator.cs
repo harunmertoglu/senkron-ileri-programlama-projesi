@@ -386,7 +386,7 @@ public sealed class PolicyOrchestrator
             await EnsureInitializedCoreAsync(cancellationToken);
             var deviceId = await GetDeviceIdAsync(cancellationToken);
             var (fwAvailable, fwDetail) = await _networkProvider.CheckAvailabilityAsync(cancellationToken);
-            var (appLockerAvailable, wmiAvailable) = await _appProvider.CheckAvailabilityAsync(cancellationToken);
+            var (launchBlockingAvailable, wmiAvailable) = await _appProvider.CheckAvailabilityAsync(cancellationToken);
             var pendingEvents = await _eventCollector.GetPendingCountAsync(cancellationToken);
 
             var isAdmin = OperatingSystem.IsWindows()
@@ -398,8 +398,8 @@ public sealed class PolicyOrchestrator
                 warning = "Agent is not running with Administrator privileges.";
             else if (!fwAvailable)
                 warning = $"Firewall provider unavailable: {fwDetail}";
-            else if (!appLockerAvailable)
-                warning = "AppLocker unavailable; WMI fallback is not verified launch prevention.";
+            else if (!launchBlockingAvailable)
+                warning = "Launch blocking (IFEO) unavailable; WMI closes restricted apps only after they start.";
 
             return new DeviceHeartbeat
             {
@@ -413,7 +413,7 @@ public sealed class PolicyOrchestrator
                 {
                     IsRunningAsAdministrator = isAdmin,
                     FirewallApiAvailable = fwAvailable,
-                    AppLockerAvailable = appLockerAvailable,
+                    LaunchBlockingAvailable = launchBlockingAvailable,
                     WmiAvailable = wmiAvailable,
                     ReadinessWarning = warning
                 }

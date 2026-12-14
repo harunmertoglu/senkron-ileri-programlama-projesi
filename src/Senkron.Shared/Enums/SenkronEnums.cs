@@ -30,7 +30,7 @@ public enum PolicyModeType
 public enum AppRestrictionMode
 {
     None = 0,
-    AppLocker = 1,
+    LaunchBlocking = 1,
     WmiProcessMonitor = 2
 }
 

@@ -78,7 +78,7 @@ public sealed record AppRestrictionResult
 }
 
 /// <summary>
-/// Kişi 4 (AppLocker / WMI uygulama kısıtlama) tarafından uygulanır.
+/// Kişi 4 (IFEO açılış engelleme / WMI uygulama kısıtlama) tarafından uygulanır.
 /// Senkron.Agent varsayılan olarak No-Op implementasyonla bağımsız çalışabilir.
 /// </summary>
 public interface IAppRestrictionProvider
@@ -91,7 +91,7 @@ public interface IAppRestrictionProvider
     Task<AppRestrictionResult> ClearRestrictionsAsync(
         CancellationToken cancellationToken = default);
 
-    Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(
+    Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(
         CancellationToken cancellationToken = default);
 }
 

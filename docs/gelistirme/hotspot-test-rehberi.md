@@ -67,7 +67,7 @@ Betik sırayla **Sunucu Adresi**, **12 Haneli Kod** ve **SHA-256 Parmak İzi**ni
 Bu betik otomatik olarak:
 - Öğretmen laptopuna `5443` portundan ulaşılabildiğini doğrular,
 - `publish-win-x64` ve `publish-tray` yoksa derler,
-- Aktif Windows kullanıcısının SID'sini algılayıp `appsettings.json` içine yazar (**kişisel laptoplar için güvenli olması adına `EnableAppLocker: false` kalır**; WMI uyarı + Firewall + Etkinlik Geçmişi + Tray tam çalışır),
+- Aktif Windows kullanıcısının SID'sini algılayıp `appsettings.json` içine yazar (WMI güvenlik ağı + Tray bildirimleri için); tarayıcı engeli IFEO ile yapıldığı için AppLocker veya ayrı öğrenci hesabı gerekmez,
 - `SenkronAgent` Windows hizmetini kurup öğretmen sunucusuyla eşleştirir ve başlatır,
 - `Senkron.Tray` öğrenci bildirim penceresini açar.
 
@@ -81,7 +81,7 @@ Bu betik otomatik olarak:
 | :---: | :--- | :--- |
 | **1** | **Toplu İnternet Kes:** Panelde 3 cihazı da seç → **İnterneti Kapat**. | 3 öğrenci laptopunda da tarayıcı sitelere **giremez**; buna rağmen Öğretmen Panelinde 3'ü de **`● Evet`** ve **`Uygulandı`** görünmeye devam eder! |
 | **2** | **Tekil İstisna:** Sadece 1 öğrenciyi seç → **İnterneti Aç**. | Sadece o laptopta internet açılır; diğer 2 laptopta internet kapalı kalır. |
-| **3** | **Sınav Modu + Tray + Geliştirme Araçları:** Bir öğrencide **Chrome/Edge** + **VS Code** açık bırak. Panelden **Sınav** modunu **3 dk** süreyle uygula. | Öğrencide `Senkron.Tray` nazikçe tarayıcıyı kapatma uyarısı gösterir; VS Code ve terminal çalışmaya devam eder. *(Kişisel laptoplarda AppLocker kapalı olduğu için Panel'de dürüstçe `Kısmen uygulandı / Hazır değil` görünmesi beklenen doğru davranıştır.)* |
+| **3** | **Sınav Modu + Tray + Geliştirme Araçları:** Bir öğrencide **Chrome/Edge** + **VS Code** açık bırak. Panelden **Sınav** modunu **3 dk** süreyle uygula. | Öğrencide `Senkron.Tray` tarayıcıyı kapatma uyarısı gösterir ve birkaç saniye sonra tarayıcı kapanır. Tarayıcıyı yeniden açmaya çalışınca açılmaz, **"Uygulama engellendi"** mesajı çıkar. VS Code ve terminal çalışmaya devam eder. Panelde cihaz **`Uygulandı`** ve hazırlık **`Hazır`** görünür. |
 | **4** | **Çevrimdışı Süre & Reboot:** Sınav modu sürerken (örn. 2 dk kala) 1 öğrenci laptopunun **Wi-Fi'ını kapat** (veya yeniden başlat). | Panelde cihaz `○ Hayır` görünür ama öğrencide internet kesik kalır. 2 dakika dolduğunda Wi-Fi kapalı olsa bile kısıtlama **kendiliğinden kalkar**! |
 | **5** | **Gecikmeli Etkinlik Geçmişi:** Öğrencinin Wi-Fi'ını tekrar aç; Panelde **Etkinlik Geçmişi** sekmesine bak. | Çevrimdışıyken açılan/kapanan uygulama ve komut olayları *"gecikmeli ulaştı"* bilgisiyle listelenir. |
 | **6** | **Yetki İptali:** **Cihaz Ekle** sekmesinden bir cihazın yetkisini 2 adımla iptal et. | Cihazın bağlantısı anında kesilir ve tekrar bağlanamaz. |

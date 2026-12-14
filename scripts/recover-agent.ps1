@@ -1,7 +1,8 @@
 ﻿<#
 .SYNOPSIS
     Standalone local administrator recovery script (works without management server).
-    Reverts ONLY Senkron firewall rules and restores saved outbound firewall defaults.
+    Reverts ONLY Senkron firewall rules, restores saved outbound firewall defaults and
+    removes ONLY Senkron launch blocks (IFEO entries marked SenkronBlocked=1).
 #>
 [CmdletBinding()]
 param(
@@ -65,6 +66,38 @@ if (-not $agentRecovered) {
 
     if (Test-Path $baselinePath) {
         Remove-Item -Path $baselinePath -Force
+    }
+
+    # Remove ONLY launch blocks written by Senkron, in the 64-bit and 32-bit registry views
+    $ifeoPath = "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
+    $views = @([Microsoft.Win32.RegistryView]::Registry64)
+    if ([Environment]::Is64BitOperatingSystem) { $views += [Microsoft.Win32.RegistryView]::Registry32 }
+    foreach ($view in $views) {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        try {
+            $ifeo = $hklm.OpenSubKey($ifeoPath, $true)
+            if ($null -eq $ifeo) { continue }
+            foreach ($exe in $ifeo.GetSubKeyNames()) {
+                $key = $ifeo.OpenSubKey($exe, $true)
+                if ($null -eq $key) { continue }
+                $owned = $key.GetValue("SenkronBlocked") -eq 1
+                $created = $key.GetValue("SenkronCreatedKey") -eq 1
+                if ($owned) {
+                    foreach ($value in @("Debugger", "SenkronBlocked", "SenkronCreatedKey")) {
+                        $key.DeleteValue($value, $false)
+                    }
+                }
+                $empty = $key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0
+                $key.Close()
+                if ($owned) {
+                    if ($created -and $empty) { $ifeo.DeleteSubKey($exe, $false) }
+                    Write-Host "Uygulama acilis engeli kaldirildi: $exe ($view)"
+                }
+            }
+            $ifeo.Close()
+        } finally {
+            $hklm.Close()
+        }
     }
 }
 

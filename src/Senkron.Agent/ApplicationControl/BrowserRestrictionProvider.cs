@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Management;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Senkron.Agent.Configuration;
@@ -9,21 +8,25 @@ using Senkron.Shared.Models;
 
 namespace Senkron.Agent.ApplicationControl;
 
-public sealed record ObservedProcess(int Id, int Session, string Name, string Created);
-
-public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<BrowserRestrictionProvider> logger, IOptions<AgentOptions> options) : IAppRestrictionProvider
+/// <summary>
+/// Restricts selected browsers in two layers:
+/// 1. Launch blocking (IFEO): Windows starts the Senkron notifier instead of the browser.
+/// 2. WMI safety net: restricted browsers already open (or started anyway) are warned and closed.
+/// </summary>
+public sealed class BrowserRestrictionProvider(
+    ITrayNotifier tray,
+    ILogger<BrowserRestrictionProvider> logger,
+    IOptions<AgentOptions> options,
+    LaunchBlocker launchBlocker,
+    IProcessSnapshotSource processes) : IAppRestrictionProvider
 {
-    private static readonly HashSet<string> AppLockerSupported = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe" };
-    private static readonly HashSet<string> Supported = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe" };
-    private static readonly HashSet<string> ObservedNames = new(StringComparer.OrdinalIgnoreCase)
-        { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "code.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "dotnet.exe", "notepad.exe" };
+    public static readonly IReadOnlyCollection<string> Supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe" };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private HashSet<string> _blocked = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _lastNotifyByApp = new(StringComparer.OrdinalIgnoreCase);
     private int _seconds = 5;
-    private readonly AppLockerBackend _appLocker = new(options.Value, logger);
-    private bool _strongActive;
 
     public static string Normalize(string name)
     {
@@ -31,40 +34,18 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         return value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value : value + ".exe";
     }
 
-    public IReadOnlyList<ObservedProcess> Snapshot()
-    {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        var sid = options.Value.AppLockerStudentSid;
-        if (string.IsNullOrWhiteSpace(sid)) throw new InvalidOperationException("A dedicated student SID must be configured locally.");
-        using var query = new ManagementObjectSearcher("SELECT ProcessId, SessionId, Name, CreationDate FROM Win32_Process WHERE SessionId > 0");
-        using var result = query.Get();
-        var list = new List<ObservedProcess>();
-        foreach (ManagementObject p in result)
-        {
-            using (p)
-            {
-                if (p["Name"] is not string name || !ObservedNames.Contains(name)) continue;
-                // A process can exit between the query and the ownership call.
-                ManagementBaseObject? owner;
-                try { owner = p.InvokeMethod("GetOwnerSid", null, null); }
-                catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotFound) { continue; }
-                using var owned = owner;
-                if (owner is null || Convert.ToUInt32(owner["ReturnValue"]) != 0 ||
-                    !string.Equals(Convert.ToString(owner["Sid"]), sid, StringComparison.OrdinalIgnoreCase)) continue;
-                list.Add(new(Convert.ToInt32(p["ProcessId"]), Convert.ToInt32(p["SessionId"]), name.ToLowerInvariant(), Convert.ToString(p["CreationDate"]) ?? ""));
-            }
-        }
-        return list;
-    }
+    public IReadOnlyList<ObservedProcess> Snapshot() => processes.Take();
 
-    public async Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken ct = default)
+    public Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken ct = default)
     {
-        bool available = false;
-        if (_appLocker.IsConfigured)
-            available = (await _appLocker.RunAsync("Check", Array.Empty<string>(), ct)).Success;
-        try { ct.ThrowIfCancellationRequested(); _ = Snapshot(); return (available, true); }
+        ct.ThrowIfCancellationRequested();
+        var (launchBlocking, detail) = launchBlocker.CheckAvailability(Supported);
+        if (!launchBlocking)
+            logger.LogDebug("Launch blocking unavailable: {Detail}", detail);
+
+        try { _ = Snapshot(); return Task.FromResult((launchBlocking, true)); }
         catch (Exception ex) when (ex is not OperationCanceledException)
-        { logger.LogWarning(ex, "WMI unavailable"); return (false, false); }
+        { logger.LogWarning(ex, "WMI unavailable"); return Task.FromResult((launchBlocking, false)); }
     }
 
     public async Task<AppRestrictionResult> ApplyRestrictionsAsync(IReadOnlyList<string> apps, int warningSeconds, CancellationToken ct = default)
@@ -81,36 +62,13 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
             _blocked.Clear();
             _lastNotifyByApp.Clear();
 
-            if (_appLocker.HasJournal && !_appLocker.IsConfigured)
+            var launch = launchBlocker.Block(requested);
+            var launchBlocked = launch.Success;
+            if (!launchBlocked)
             {
-                var cleanup = await _appLocker.RunAsync("Clear", Array.Empty<string>(), ct);
-                if (!cleanup.Success) return AppRestrictionResult.Fail(cleanup.Message);
-            }
-
-            if (_appLocker.IsConfigured && requested.IsSubsetOf(AppLockerSupported))
-            {
-                var strong = await _appLocker.RunAsync("Apply", requested, ct);
-                if (!strong.Success)
-                {
-                    _strongActive = false;
-                    if (_appLocker.HasJournal)
-                    {
-                        var cleanup = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
-                        if (!cleanup.Success) return AppRestrictionResult.Fail("AppLocker recovery pending: " + cleanup.Message);
-                    }
-                    if (!options.Value.AllowWmiFallback)
-                        return AppRestrictionResult.Fail("AppLocker unavailable: " + strong.Message);
-                    logger.LogWarning("AppLocker unavailable; entering active WMI process enforcement: {Detail}", strong.Message);
-                }
-                else
-                {
-                    _strongActive = true;
-                }
-            }
-            else
-            {
-                _strongActive = false;
-                if (!options.Value.AllowWmiFallback) return AppRestrictionResult.Fail("WMI fallback disabled by local administrator.");
+                if (!options.Value.AllowWmiFallback)
+                    return AppRestrictionResult.Fail("Launch blocking unavailable: " + launch.Message);
+                logger.LogWarning("Launch blocking unavailable; closing restricted browsers after start (WMI): {Detail}", launch.Message);
             }
 
             _blocked = requested;
@@ -132,40 +90,34 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
                 }
             }
 
+            var mode = launchBlocked ? AppRestrictionMode.LaunchBlocking : AppRestrictionMode.WmiProcessMonitor;
             var stillRunning = Snapshot().Where(p => _blocked.Contains(p.Name)).ToList();
             if (stillRunning.Count > 0)
             {
                 return new AppRestrictionResult
                 {
                     Success = false,
-                    ActiveMode = _strongActive ? AppRestrictionMode.AppLocker : AppRestrictionMode.WmiProcessMonitor,
+                    ActiveMode = mode,
                     Message = $"Kısıtlı tarayıcı kapatılamadı ({string.Join(", ", stillRunning.Select(x => x.Name).Distinct())})."
                 };
             }
 
-            return _strongActive
-                ? AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, "AppLocker policy read-back verified; restricted browsers closed.")
-                : AppRestrictionResult.Ok(AppRestrictionMode.WmiProcessMonitor, $"Aktif WMI tarayıcı engellemesi devrede ({string.Join(", ", _blocked)}).");
+            return launchBlocked
+                ? AppRestrictionResult.Ok(mode, $"Açılış engellendi ({string.Join(", ", _blocked)}); açık tarayıcılar kapatıldı.")
+                : AppRestrictionResult.Ok(mode, $"Aktif WMI tarayıcı engellemesi devrede ({string.Join(", ", _blocked)}).");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _blocked.Clear();
-            if (_appLocker.HasJournal)
-            {
-                var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
-                _strongActive = !undo.Success;
-            }
+            var undo = TryUnblock();
             logger.LogWarning(ex, "Application restriction could not be verified");
-            return AppRestrictionResult.Fail("WMI restriction unavailable: " + ex.GetType().Name);
+            return AppRestrictionResult.Fail("Application restriction unavailable: " + ex.GetType().Name
+                + (undo.Success ? "" : "; " + undo.Message));
         }
         catch (OperationCanceledException)
         {
             _blocked.Clear();
-            if (_appLocker.HasJournal)
-            {
-                var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), CancellationToken.None);
-                _strongActive = !undo.Success;
-            }
+            TryUnblock();
             throw;
         }
         finally { _gate.Release(); }
@@ -178,15 +130,22 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
         {
             _blocked.Clear();
             _lastNotifyByApp.Clear();
-            if (_strongActive || _appLocker.HasJournal)
-            {
-                var undo = await _appLocker.RunAsync("Clear", Array.Empty<string>(), ct);
-                if (!undo.Success) return AppRestrictionResult.Fail("AppLocker recovery incomplete: " + undo.Message);
-            }
-            _strongActive = false;
-            return AppRestrictionResult.Ok(AppRestrictionMode.None, "Senkron application restrictions cleared.");
+            var undo = TryUnblock();
+            return undo.Success
+                ? AppRestrictionResult.Ok(AppRestrictionMode.None, "Senkron application restrictions cleared.")
+                : AppRestrictionResult.Fail("Launch block removal incomplete: " + undo.Message);
         }
         finally { _gate.Release(); }
+    }
+
+    private LaunchBlockResult TryUnblock()
+    {
+        try { return launchBlocker.Unblock(); }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Launch block removal failed");
+            return new LaunchBlockResult(false, ex.GetType().Name);
+        }
     }
 
     public async Task ObserveAsync(IReadOnlyList<ObservedProcess> snapshot, CancellationToken ct)
@@ -236,7 +195,7 @@ public sealed class BrowserRestrictionProvider(ITrayNotifier tray, ILogger<Brows
 
                 // Confirm process name still matches before terminating (prevents PID reuse race).
                 var actualName = Normalize(proc.ProcessName);
-                if (!string.Equals(actualName, item.Name, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(actualName, item.ImageName ?? item.Name, StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 proc.Kill(entireProcessTree: false);

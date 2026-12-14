@@ -2,6 +2,7 @@ using System.Drawing;
 using System.IO.Pipes;
 using System.Security.Principal;
 using System.Text.Json;
+using Senkron.Shared.Contracts;
 using Senkron.Shared.Enums;
 using Senkron.Shared.Models;
 
@@ -10,9 +11,29 @@ namespace Senkron.Tray;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+
+        // Windows starts the tray this way when a restricted app is launched (IFEO launch blocking).
+        // Show why the app did not open and exit; this must not wait for the single-instance lock.
+        if (BlockedLaunch.TryParse(args, out var blockedApp))
+        {
+            // A browser that is still open can spawn many child processes before it is closed;
+            // show one message per application at a time instead of a stack of dialogs.
+            using var shown = new Mutex(true, @"Local\Senkron.Tray.Blocked." + (blockedApp ?? "app").Replace('\\', '_'), out var firstMessage);
+            if (!firstMessage) return;
+            MessageBox.Show(
+                $"{blockedApp ?? "Bu uygulama"} bu oturumda öğretim görevlisi tarafından kısıtlandığı için açılamaz.\n\n"
+                + "Kısıtlama, mod Normal'e döndüğünde veya oturum süresi bittiğinde kendiliğinden kalkar.",
+                "SENKRON – Uygulama engellendi",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button1,
+                MessageBoxOptions.DefaultDesktopOnly);
+            return;
+        }
+
         using var instance = new Mutex(true, @"Local\Senkron.Tray.v1", out var first);
         if (!first) return;
         Application.Run(new StudentForm());

@@ -45,7 +45,14 @@ static void ConfigureAgentServices(IServiceCollection services, IConfiguration c
     services.AddSingleton<PairingClient>();
     services.AddSingleton<IManagementConnectivityProbe, HttpManagementConnectivityProbe>();
 
-    // Kişi 4 providers: scoped AppLocker/WMI, student notifications and durable event queue
+    // Kişi 4 providers: IFEO launch blocking + WMI safety net, student notifications and durable event queue
+    services.AddSingleton<IIfeoRegistry>(_ => OperatingSystem.IsWindows()
+        ? WindowsIfeoRegistry.ForLocalMachine()
+        : new UnsupportedIfeoRegistry());
+    services.AddSingleton(sp => new LaunchBlocker(
+        sp.GetRequiredService<IIfeoRegistry>(),
+        sp.GetRequiredService<IOptions<AgentOptions>>().Value.ResolveBlockedAppNotifierCommand()));
+    services.AddSingleton<IProcessSnapshotSource, WmiProcessSnapshotSource>();
     services.AddSingleton<IAppRestrictionProvider, BrowserRestrictionProvider>();
     services.AddSingleton<ITrayNotifier, PipeTrayNotifier>();
     services.AddSingleton<IEventCollector, SqliteEventCollector>();

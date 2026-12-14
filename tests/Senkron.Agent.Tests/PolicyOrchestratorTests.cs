@@ -385,13 +385,13 @@ public sealed class PolicyOrchestratorTests : IDisposable
 
         public Task<AppRestrictionResult> ApplyRestrictionsAsync(IReadOnlyList<string> blockedApplications, int openAppWarningSeconds, CancellationToken cancellationToken = default) =>
             Task.FromResult(ShouldFail
-                ? AppRestrictionResult.Fail("Simulated AppLocker error")
-                : AppRestrictionResult.Ok(AppRestrictionMode.AppLocker, "Applied"));
+                ? AppRestrictionResult.Fail("Simulated launch blocking error")
+                : AppRestrictionResult.Ok(AppRestrictionMode.LaunchBlocking, "Applied"));
 
         public Task<AppRestrictionResult> ClearRestrictionsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(AppRestrictionResult.Ok(AppRestrictionMode.None, "Cleared"));
 
-        public Task<(bool AppLockerAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+        public Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult((true, true));
     }
 

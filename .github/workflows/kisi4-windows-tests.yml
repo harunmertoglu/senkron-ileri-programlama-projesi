@@ -28,6 +28,3 @@ jobs:
         run: dotnet build Senkron.slnx --configuration Release --no-restore
       - name: Unit and SignalR integration tests
         run: dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --configuration Release --no-build --logger "console;verbosity=normal"
-      - name: AppLocker XML preview (non-mutating)
-        shell: powershell
-        run: ./scripts/test-kisi4-applocker-preview.ps1
