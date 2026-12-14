@@ -126,7 +126,16 @@ if (-not $existingRule) {
     Write-Host "Guvenlik duvari kurali zaten mevcut: $fwRuleName" -ForegroundColor DarkGray
 }
 
-# 3. Publish Senkron.Panel if missing, outdated (after git pull) or -Rebuild specified
+# 3. Close a panel that is still running (window closed but process alive, or an old build):
+#    a second panel cannot bind the same port, and an old build cannot be replaced while running.
+$running = Get-Process -Name "Senkron.Panel" -ErrorAction SilentlyContinue
+if ($running) {
+    Write-Host "Acik olan Panel kapatiliyor (yeniden baslatilacak)..." -ForegroundColor Yellow
+    $running | Stop-Process -Force
+    $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+}
+
+# 4. Publish Senkron.Panel if missing, outdated (after git pull) or -Rebuild specified
 $panelSources = @(
     (Join-Path $repoRoot "Senkron.Panel"),
     (Join-Path $repoRoot "src\Senkron.Server"),
@@ -135,12 +144,6 @@ if ($Rebuild -or (Test-SourceNewerThan -Exe $panelExe -SourceDirs $panelSources)
     if (-not (Test-Path $panelProj)) {
         throw "Ne $panelExe ne de kaynak proje ($panelProj) bulundu."
     }
-    $running = Get-Process -Name "Senkron.Panel" -ErrorAction SilentlyContinue
-    if ($running) {
-        Write-Host "Acik olan eski Panel kapatiliyor (yeni surum derlenecek)..." -ForegroundColor Yellow
-        $running | Stop-Process -Force
-        Start-Sleep -Seconds 1
-    }
     Write-Host "`nSenkron.Panel derleniyor (ilk seferde ~20-40 sn surebilir)..." -ForegroundColor Yellow
     & dotnet publish $panelProj -c Release -r win-x64 --self-contained true -o $publishDir
     if ($LASTEXITCODE -ne 0) {
@@ -148,7 +151,7 @@ if ($Rebuild -or (Test-SourceNewerThan -Exe $panelExe -SourceDirs $panelSources)
     }
 }
 
-# 4. Launch Panel bound to chosen IP
+# 5. Launch Panel bound to chosen IP
 $env:SENKRON_BIND_ADDRESS = $BindAddress
 Write-Host "`n======================================================" -ForegroundColor Green
 Write-Host "  Panel baslatiliyor: https://${BindAddress}:${Port}" -ForegroundColor Green

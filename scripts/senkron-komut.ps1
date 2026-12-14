@@ -12,17 +12,22 @@ param(
     [Parameter(Position = 0)][string]$Komut = 'komutlar',
     [Parameter(Position = 1)][string]$Arg1,
     [Parameter(Position = 2)][string]$Arg2,
-    [Parameter(Position = 3)][string]$Arg3
+    [Parameter(Position = 3)][string]$Arg3,
+    # Set by the elevated relaunch: the repository was already updated before UAC.
+    [switch]$DepoGuncellendi
 )
 
 $ErrorActionPreference = 'Stop'
 $agentInstallDir = 'C:\Program Files\Senkron\Agent'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+# Commands that build and install code first update the repository, so no laptop runs an old build.
+$guncelleyenKomutlar = @('ogretmen-baslat', 'ogrenci-katil', 'ogrenci-guncelle')
 
 $komutlar = [ordered]@{
-    'ogretmen-baslat'  = @{ Kim = 'OGRETMEN'; Aciklama = 'Paneli hotspot IP adresinde baslatir, gelen TCP 5443 portunu acar.'; Ornek = '.\ogretmen-baslat  [IP]' }
-    'ogrenci-katil'    = @{ Kim = 'OGRENCI';  Aciklama = 'Agent + Tray kurar, ogretmen paneline eslestirir ve baslatir.'; Ornek = '.\ogrenci-katil  [ADRES KOD PARMAK-IZI]' }
-    'ogrenci-guncelle' = @{ Kim = 'OGRENCI';  Aciklama = 'git pull sonrasi Agent + Tray''i yeniden derleyip kurar; eslestirme korunur.'; Ornek = '.\ogrenci-guncelle' }
-    'ogrenci-durum'    = @{ Kim = 'OGRENCI';  Aciklama = 'Hizmet, eslestirme, aktif mod, internet ve Tray durumunu gosterir.'; Ornek = '.\ogrenci-durum' }
+    'ogretmen-baslat'  = @{ Kim = 'OGRETMEN'; Aciklama = 'git pull + gerekirse derleme; acik paneli kapatip hotspot IP adresinde yeniden baslatir.'; Ornek = '.\ogretmen-baslat  [IP]' }
+    'ogrenci-katil'    = @{ Kim = 'OGRENCI';  Aciklama = 'git pull + Agent/Tray kurar, ogretmen paneline eslestirir, hazirlik sonucunu gosterir.'; Ornek = '.\ogrenci-katil  [ADRES KOD PARMAK-IZI]' }
+    'ogrenci-guncelle' = @{ Kim = 'OGRENCI';  Aciklama = 'git pull + Agent/Tray yeniden derlenip kurulur; eslestirme korunur.'; Ornek = '.\ogrenci-guncelle' }
+    'ogrenci-durum'    = @{ Kim = 'OGRENCI';  Aciklama = 'Hizmet, surum, hazirlik (yonetici/firewall/acilis engeli), mod ve Tray durumunu gosterir.'; Ornek = '.\ogrenci-durum' }
     'internet-geri-ac' = @{ Kim = 'OGRENCI';  Aciklama = 'ACIL: Ogretmen kapali olsa bile tum Senkron kisitlamalarini kaldirir.'; Ornek = '.\internet-geri-ac' }
     'test-temizle'     = @{ Kim = 'HERKES';   Aciklama = 'Test bitince her seyi siler: Agent, Tray, veri klasoru, 5443 kurali.'; Ornek = '.\test-temizle' }
     'komutlar'         = @{ Kim = 'HERKES';   Aciklama = 'Bu listeyi gosterir.'; Ornek = '.\komutlar' }
@@ -49,6 +54,31 @@ function Test-Yonetici {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Update-Depo {
+    if ($DepoGuncellendi) { return }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Test-Path (Join-Path $repoRoot '.git'))) {
+        Write-Warning 'git bulunamadi; depo guncellenmeden mevcut kodla devam ediliyor.'
+        return
+    }
+    Write-Host 'Depo guncelleniyor (git pull)...' -ForegroundColor Yellow
+    # git writes progress to stderr; Windows PowerShell would treat that as an error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $out = & git -C $repoRoot pull --ff-only 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host ("  " + ($out | Select-Object -Last 1)) -ForegroundColor DarkGray
+        Write-Host ("  Depo surumu: " + (& git -C $repoRoot log -1 --format='%h %s')) -ForegroundColor DarkGray
+    } else {
+        Write-Warning ("git pull yapilamadi; mevcut kodla devam ediliyor. Ayrinti:`n" + ($out -join "`n"))
+    }
+}
+
+function Get-DepoCommit {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $null }
+    $ErrorActionPreference = 'Continue'
+    $hash = & git -C $repoRoot rev-parse --short=7 HEAD 2>$null
+    if ($LASTEXITCODE -eq 0) { return "$hash".Trim() } else { return $null }
+}
+
 function ConvertTo-QuotedArgument([string]$value) {
     return '"' + ($value -replace '"', '\"') + '"'
 }
@@ -72,6 +102,10 @@ if ($Komut -eq 'komutlar') {
     exit 0
 }
 
+if ($guncelleyenKomutlar -contains $Komut) {
+    Update-Depo
+}
+
 # Every other command changes services, firewall or Program Files: elevate once via UAC.
 if (-not (Test-Yonetici)) {
     Write-Host 'Yonetici izni gerekiyor. UAC penceresinde "Evet" deyin; komut yeni pencerede devam edecek.' -ForegroundColor Yellow
@@ -79,6 +113,7 @@ if (-not (Test-Yonetici)) {
     foreach ($value in @($Arg1, $Arg2, $Arg3)) {
         if (-not [string]::IsNullOrEmpty($value)) { $relaunch += $value }
     }
+    if ($guncelleyenKomutlar -contains $Komut) { $relaunch += '-DepoGuncellendi' }
     $argumentLine = ($relaunch | ForEach-Object { ConvertTo-QuotedArgument $_ }) -join ' '
     Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argumentLine
     exit 0
@@ -116,8 +151,24 @@ switch ($Komut) {
         Write-Host ''
         # Run from the install folder so the installed appsettings.json (student SID etc.) is used.
         Push-Location $agentInstallDir
-        try { & (Join-Path $agentInstallDir 'Senkron.Agent.exe') --status }
+        try { $status = & (Join-Path $agentInstallDir 'Senkron.Agent.exe') --status 2>&1 | ForEach-Object { "$_" } }
         finally { Pop-Location }
+        $status | ForEach-Object {
+            $color = if ($_ -match ':\s*False\s*$') { 'Red' } elseif ($_ -match '^READY FOR EXAM\s*:\s*True') { 'Green' } else { 'Gray' }
+            Write-Host $_ -ForegroundColor $color
+        }
+
+        # Is the installed agent built from this repository's current commit?
+        $buildLine = $status | Where-Object { $_ -like 'Agent Build*' } | Select-Object -First 1
+        $depoCommit = Get-DepoCommit
+        Write-Host ''
+        if (-not $buildLine) {
+            Write-Host 'SURUM: Kurulu Agent eski (surum bilgisi yok). Calistirin: git pull, sonra .\ogrenci-guncelle' -ForegroundColor Red
+        } elseif ($depoCommit -and $buildLine -notmatch [regex]::Escape($depoCommit)) {
+            Write-Host "SURUM: Kurulu Agent bu depodaki koddan ($depoCommit) farkli. Calistirin: .\ogrenci-guncelle" -ForegroundColor Yellow
+        } else {
+            Write-Host "SURUM: Kurulu Agent depodaki kodla ayni ($depoCommit)." -ForegroundColor Green
+        }
     }
 
     'internet-geri-ac' {

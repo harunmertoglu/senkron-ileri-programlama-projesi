@@ -33,18 +33,15 @@ public partial class Device : ObservableObject
     private string? errorMessage;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ReadinessText))]
     private bool? isReadyForExam;
 
+    /// <summary>Short readiness label: Hazır, Hazır değil, Agent eski, Panel eski or —.</summary>
+    [ObservableProperty]
+    private string readinessText = "—";
+
+    /// <summary>Tooltip: which check failed and what to do.</summary>
     [ObservableProperty]
     private string? readinessWarning;
-
-    public string ReadinessText => IsReadyForExam switch
-    {
-        true => "Hazır",
-        false => "Hazır değil",
-        null => "—"
-    };
 
     public bool HasCurrentTarget { get; set; }
 

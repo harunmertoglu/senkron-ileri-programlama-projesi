@@ -386,20 +386,25 @@ public sealed class PolicyOrchestrator
             await EnsureInitializedCoreAsync(cancellationToken);
             var deviceId = await GetDeviceIdAsync(cancellationToken);
             var (fwAvailable, fwDetail) = await _networkProvider.CheckAvailabilityAsync(cancellationToken);
-            var (launchBlockingAvailable, wmiAvailable) = await _appProvider.CheckAvailabilityAsync(cancellationToken);
+            var apps = await _appProvider.CheckAvailabilityAsync(cancellationToken);
+            var (launchBlockingAvailable, wmiAvailable) = (apps.LaunchBlocking, apps.Wmi);
             var pendingEvents = await _eventCollector.GetPendingCountAsync(cancellationToken);
 
             var isAdmin = OperatingSystem.IsWindows()
                 ? Environment.IsPrivilegedProcess
                 : true; // In Linux simulated dev mode, allow readiness reporting for testing.
 
-            string? warning = null;
+            // Report every failing check (not only the first) so the panel can show the full picture.
+            var problems = new List<string>();
             if (!isAdmin)
-                warning = "Agent is not running with Administrator privileges.";
-            else if (!fwAvailable)
-                warning = $"Firewall provider unavailable: {fwDetail}";
-            else if (!launchBlockingAvailable)
-                warning = "Launch blocking (IFEO) unavailable; WMI closes restricted apps only after they start.";
+                problems.Add("Agent is not running with Administrator privileges.");
+            if (!fwAvailable)
+                problems.Add($"Firewall provider unavailable: {fwDetail}");
+            if (!launchBlockingAvailable)
+                problems.Add($"Launch blocking (IFEO) unavailable: {apps.Detail}");
+            if (!wmiAvailable)
+                problems.Add("WMI safety net unavailable; restricted apps that start are not closed.");
+            var warning = problems.Count == 0 ? null : string.Join(" ", problems);
 
             return new DeviceHeartbeat
             {
@@ -409,6 +414,8 @@ public sealed class PolicyOrchestrator
                 CurrentPolicy = _state.EffectivePolicy,
                 HasUnverifiedRestrictions = _state.HasUnverifiedRestrictions,
                 PendingEventCount = pendingEvents,
+                ProtocolVersion = SenkronProtocol.Version,
+                AgentBuild = AgentBuildInfo.Current,
                 Readiness = new DeviceReadiness
                 {
                     IsRunningAsAdministrator = isAdmin,

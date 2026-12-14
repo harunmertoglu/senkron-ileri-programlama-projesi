@@ -209,6 +209,24 @@ if (-not $NoTray -and (Test-Path $trayExeSrc)) {
     Write-Host "Senkron.Tray baslatildi (bildirim penceresi acildi)." -ForegroundColor Green
 }
 
+# 8. Show the installed agent's readiness, so a problem is visible here and not only on the panel
+$installedAgent = Join-Path $installDir "Senkron.Agent.exe"
+if (Test-Path $installedAgent) {
+    Write-Host "`nKurulu Agent durumu:" -ForegroundColor Cyan
+    Push-Location $installDir
+    try {
+        $ErrorActionPreference = "Continue"
+        & $installedAgent --status 2>&1 | ForEach-Object {
+            $line = "$_"
+            $color = if ($line -match ':\s*False\s*$') { "Red" } elseif ($line -match '^READY FOR EXAM\s*:\s*True') { "Green" } else { "Gray" }
+            Write-Host "  $line" -ForegroundColor $color
+        }
+    } finally {
+        $ErrorActionPreference = "Stop"
+        Pop-Location
+    }
+}
+
 Write-Host "`n======================================================" -ForegroundColor Green
 Write-Host "  HAZIR! Bu bilgisayar Ogretmen Panelinde gorunmeli." -ForegroundColor Green
 Write-Host "  Acil kurtarma  : powershell -ExecutionPolicy Bypass -File .\scripts\recover-agent.ps1" -ForegroundColor White

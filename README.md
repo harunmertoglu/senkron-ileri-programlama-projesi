@@ -23,10 +23,10 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 
 | Kim | Komut | Ne yapar? |
 |---|---|---|
-| Öğretmen | `.\ogretmen-baslat [IP]` | Paneli hotspot IP adresinde başlatır, gelen TCP 5443 portunu açar |
-| Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | Agent + Tray kurar, panele eşleştirir ve başlatır |
-| Öğrenci | `.\ogrenci-guncelle` | `git pull` sonrası Agent + Tray'i yeniden kurar (eşleştirme korunur) |
-| Öğrenci | `.\ogrenci-durum` | Hizmet, eşleştirme, aktif mod ve Tray durumunu gösterir |
+| Öğretmen | `.\ogretmen-baslat [IP]` | `git pull` + gerekirse derleme; açık paneli kapatıp hotspot IP adresinde yeniden başlatır, gelen TCP 5443 portunu açar |
+| Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | `git pull` + Agent/Tray kurar, panele eşleştirir, hazırlık durumunu gösterir |
+| Öğrenci | `.\ogrenci-guncelle` | `git pull` + Agent/Tray'i yeniden derleyip kurar (eşleştirme korunur) |
+| Öğrenci | `.\ogrenci-durum` | Hizmet, Agent sürümü, hazırlık kontrolleri, aktif mod ve Tray durumunu gösterir |
 | Öğrenci | `.\internet-geri-ac` | **Acil:** öğretmen kapalı olsa bile tüm kısıtlamaları kaldırır |
 | Herkes | `.\test-temizle` | Test sonrası her şeyi kaldırır (onay ister) |
 | Herkes | `.\komutlar` | Komut listesini gösterir |
@@ -34,7 +34,7 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 ## Geliştirici Komutları
 
 ```bash
-# Tüm çözümü derle ve 54 otomatik testi çalıştır:
+# Tüm çözümü derle ve 62 otomatik testi çalıştır:
 dotnet build Senkron.slnx
 dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --no-build
 

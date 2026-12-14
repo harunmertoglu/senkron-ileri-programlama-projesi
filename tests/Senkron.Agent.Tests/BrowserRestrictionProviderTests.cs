@@ -76,10 +76,21 @@ public sealed class BrowserRestrictionProviderTests
     [Fact]
     public async Task CheckAvailability_ReportsLaunchBlockingAndWmi()
     {
-        var (launchBlocking, wmi) = await CreateProvider().CheckAvailabilityAsync();
+        var availability = await CreateProvider().CheckAvailabilityAsync();
 
-        Assert.True(launchBlocking);
-        Assert.True(wmi);
+        Assert.True(availability.LaunchBlocking);
+        Assert.True(availability.Wmi);
+    }
+
+    [Fact]
+    public async Task CheckAvailability_ExplainsForeignLaunchControl()
+    {
+        _registry.SetForeign("chrome.exe", "C:\\other\\tool.exe");
+
+        var availability = await CreateProvider().CheckAvailabilityAsync();
+
+        Assert.False(availability.LaunchBlocking);
+        Assert.Contains("chrome.exe", availability.Detail);
     }
 
     private sealed class EmptyProcessSnapshot : IProcessSnapshotSource

@@ -112,8 +112,10 @@ public partial class DevicesViewModel : ObservableObject
         device.ModeText = actual is null ? "Durum bekleniyor"
             : unverified ? $"{actual.ModeName} (doğrulanamadı)" : actual.ModeName;
         device.InternetOpen = unverified ? null : actual?.InternetAllowed;
-        device.IsReadyForExam = device.IsOnline && heartbeat is not null ? heartbeat.Readiness.IsReadyForExam : null;
-        device.ReadinessWarning = heartbeat?.Readiness.ReadinessWarning;
+        var readiness = ReadinessEvaluator.Evaluate(heartbeat, device.IsOnline);
+        device.IsReadyForExam = readiness?.IsReady;
+        device.ReadinessText = readiness?.Label ?? "—";
+        device.ReadinessWarning = readiness?.Detail;
         device.ModeEndsAt = actual?.ExpiresAtUtc;
         device.CommandResult = target is not null && (command is null || target.PolicyVersion > command.Command.PolicyVersion)
             ? PanelStatus.PendingConnection

@@ -40,6 +40,12 @@ public sealed record DeviceHeartbeat
     public DeviceReadiness Readiness { get; init; } = new();
     public int PendingEventCount { get; init; }
     public bool HasUnverifiedRestrictions { get; init; }
+
+    /// <summary><see cref="Contracts.SenkronProtocol.Version"/> of the agent; 0 for agents built before versioning.</summary>
+    public int ProtocolVersion { get; init; }
+
+    /// <summary>Agent build (version + git commit) for diagnostics.</summary>
+    public string? AgentBuild { get; init; }
 }
 
 public sealed record ActivityEvent

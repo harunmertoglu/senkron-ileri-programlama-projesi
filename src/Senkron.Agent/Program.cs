@@ -153,8 +153,12 @@ static async Task<int> RunCliCommandAsync(string[] cliArgs)
                 Console.WriteLine($"ServerUrl       : {identity.ServerUrl}");
                 Console.WriteLine($"Revoked         : {identity.IsRevoked}");
             }
+            Console.WriteLine($"Agent Build     : {hb.AgentBuild} (protocol {hb.ProtocolVersion})");
             Console.WriteLine($"Admin Privilege : {hb.Readiness.IsRunningAsAdministrator}");
             Console.WriteLine($"Firewall Ready  : {hb.Readiness.FirewallApiAvailable}");
+            Console.WriteLine($"Launch Blocking : {hb.Readiness.LaunchBlockingAvailable}");
+            Console.WriteLine($"WMI Safety Net  : {hb.Readiness.WmiAvailable}");
+            Console.WriteLine($"READY FOR EXAM  : {hb.Readiness.IsReadyForExam}");
             Console.WriteLine($"Current Mode    : {hb.CurrentPolicy.ModeName} (v{hb.CurrentPolicy.PolicyVersion})");
             Console.WriteLine($"InternetAllowed : {hb.CurrentPolicy.InternetAllowed}");
             Console.WriteLine($"ExpiresAtUtc    : {hb.CurrentPolicy.ExpiresAtUtc?.ToString("O") ?? "None"}");

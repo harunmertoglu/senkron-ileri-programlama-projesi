@@ -6,10 +6,10 @@ Ethernet kablosu olmadan, **1 Öğretmen + 3 Öğrenci Windows laptopu** ve **1 
 
 | Kim | Komut | Ne yapar? |
 | :--- | :--- | :--- |
-| Öğretmen | `.\ogretmen-baslat [IP]` | Paneli hotspot IP adresinde başlatır, gelen TCP 5443 portunu açar. |
-| Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | Agent + Tray kurar, öğretmen paneline eşleştirir ve başlatır. |
-| Öğrenci | `.\ogrenci-guncelle` | `git pull` sonrası Agent + Tray'i yeniden kurar; eşleştirme korunur. |
-| Öğrenci | `.\ogrenci-durum` | Hizmet, eşleştirme, aktif mod, internet ve Tray durumunu gösterir. |
+| Öğretmen | `.\ogretmen-baslat [IP]` | `git pull` yapar, kod değiştiyse paneli yeniden derler, açık paneli kapatıp hotspot IP adresinde yeniden başlatır, gelen TCP 5443 portunu açar. |
+| Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | `git pull` yapar, Agent + Tray kurar, öğretmen paneline eşleştirir ve sonunda hazırlık durumunu gösterir. |
+| Öğrenci | `.\ogrenci-guncelle` | `git pull` yapar, Agent + Tray'i yeniden derleyip kurar; eşleştirme korunur. |
+| Öğrenci | `.\ogrenci-durum` | Hizmet, Agent sürümü (depodaki kodla aynı mı), hazırlık (yönetici / güvenlik duvarı / açılış engeli), aktif mod ve Tray durumunu gösterir. |
 | Öğrenci | `.\internet-geri-ac` | **ACİL:** Öğretmen kapalı olsa bile tüm Senkron kısıtlamalarını kaldırır. |
 | Herkes | `.\test-temizle` | Test bitince Agent, Tray, veri klasörü ve 5443 kuralını siler (onay ister). |
 | Herkes | `.\komutlar` | Bu listeyi terminalde gösterir. |
@@ -17,6 +17,16 @@ Ethernet kablosu olmadan, **1 Öğretmen + 3 Öğrenci Windows laptopu** ve **1 
 - Komutlar yönetici izni gerektiriyorsa kendiliğinden **UAC** ister ve yeni pencerede devam eder; "Yönetici PowerShell" açmanıza gerek yoktur.
 - `.cmd` dosyalarına Gezgin'de **çift tıklayarak** da çalıştırabilirsiniz. Parametre verilmezse eksik bilgiler sırayla sorulur.
 - Arka planda `scripts\senkron-komut.ps1` aşağıdaki uzun betikleri çağırır; uzun komutlar da çalışmaya devam eder.
+- `ogretmen-baslat`, `ogrenci-katil` ve `ogrenci-guncelle` önce kendileri `git pull` yapar; elle `git pull` gerekmez. İnternet yoksa uyarı verip mevcut kodla devam eder.
+
+### Paneldeki "Hazırlık" sütunu
+
+| Görünen | Anlamı | Ne yapılır? |
+| :--- | :--- | :--- |
+| **Hazır** | Yönetici yetkisi, güvenlik duvarı ve uygulama açılış engeli çalışıyor. | — |
+| **Hazır değil** | Bu kontrollerden en az biri başarısız. | Hücrenin üzerine gelin: hangi kontrolün neden başarısız olduğu yazar. |
+| **Agent eski** | Öğrenci laptopundaki Agent, paneldeki sürümden eski. | Öğrenci laptopunda `.\ogrenci-guncelle` |
+| **Panel eski** | Panel, öğrenci Agent'ından eski. | Öğretmen laptopunda `.\ogretmen-baslat` |
 
 > **Neden telefon hotspot'u?** Üniversite veya kafe Wi-Fi'larında **AP Isolation (İstemci İzolasyonu)** cihazların birbirini görmesini engeller. Kendi telefonunuzdan açacağınız Wi-Fi hotspot'u hem tüm laptopları aynı yerel ağa alır hem de gerçek internet kesme/açma testine imkân verir.
 

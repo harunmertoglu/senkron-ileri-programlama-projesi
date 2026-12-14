@@ -36,16 +36,27 @@ public sealed class BrowserRestrictionProvider(
 
     public IReadOnlyList<ObservedProcess> Snapshot() => processes.Take();
 
-    public Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken ct = default)
+    public Task<AppRestrictionAvailability> CheckAvailabilityAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        var (launchBlocking, detail) = launchBlocker.CheckAvailability(Supported);
+        bool launchBlocking;
+        string detail;
+        try { (launchBlocking, detail) = launchBlocker.CheckAvailability(Supported); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        { (launchBlocking, detail) = (false, "Launch blocking check failed: " + ex.GetType().Name); }
         if (!launchBlocking)
             logger.LogDebug("Launch blocking unavailable: {Detail}", detail);
 
-        try { _ = Snapshot(); return Task.FromResult((launchBlocking, true)); }
+        try
+        {
+            _ = Snapshot();
+            return Task.FromResult(new AppRestrictionAvailability(launchBlocking, true, detail));
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
-        { logger.LogWarning(ex, "WMI unavailable"); return Task.FromResult((launchBlocking, false)); }
+        {
+            logger.LogWarning(ex, "WMI unavailable");
+            return Task.FromResult(new AppRestrictionAvailability(launchBlocking, false, $"{detail} WMI unavailable: {ex.Message}"));
+        }
     }
 
     public async Task<AppRestrictionResult> ApplyRestrictionsAsync(IReadOnlyList<string> apps, int warningSeconds, CancellationToken ct = default)

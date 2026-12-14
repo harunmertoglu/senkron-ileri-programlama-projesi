@@ -91,9 +91,14 @@ public interface IAppRestrictionProvider
     Task<AppRestrictionResult> ClearRestrictionsAsync(
         CancellationToken cancellationToken = default);
 
-    Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(
+    Task<AppRestrictionAvailability> CheckAvailabilityAsync(
         CancellationToken cancellationToken = default);
 }
+
+/// <param name="LaunchBlocking">Restricted apps can be prevented from starting (IFEO).</param>
+/// <param name="Wmi">Restricted apps can be observed and closed after they start.</param>
+/// <param name="Detail">Why a capability is unavailable (shown on the panel).</param>
+public sealed record AppRestrictionAvailability(bool LaunchBlocking, bool Wmi, string Detail);
 
 /// <summary>
 /// Kişi 4 (Senkron.Tray Named Pipe bildirim köprüsü) tarafından uygulanır.

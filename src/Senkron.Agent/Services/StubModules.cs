@@ -105,8 +105,8 @@ public sealed class NoOpAppRestrictionProvider : IAppRestrictionProvider
     public Task<AppRestrictionResult> ClearRestrictionsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(AppRestrictionResult.Ok(AppRestrictionMode.None, "Application restrictions cleared (stub)."));
 
-    public Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult((false, false));
+    public Task<AppRestrictionAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new AppRestrictionAvailability(false, false, "No application restriction module configured."));
 }
 
 /// <summary>

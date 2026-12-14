@@ -214,6 +214,26 @@ public sealed class PolicyOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task Heartbeat_CarriesProtocolVersionAndBuild_SoPanelCanDetectOutdatedAgents()
+    {
+        var heartbeat = await CreateOrchestrator().BuildHeartbeatAsync();
+
+        Assert.Equal(SenkronProtocol.Version, heartbeat.ProtocolVersion);
+        Assert.False(string.IsNullOrWhiteSpace(heartbeat.AgentBuild));
+    }
+
+    [Fact]
+    public async Task Heartbeat_ExplainsWhyLaunchBlockingIsUnavailable()
+    {
+        _appProvider.Availability = new AppRestrictionAvailability(false, true, "Another program already controls the launch of chrome.exe.");
+
+        var heartbeat = await CreateOrchestrator().BuildHeartbeatAsync();
+
+        Assert.False(heartbeat.Readiness.IsReadyForExam);
+        Assert.Contains("chrome.exe", heartbeat.Readiness.ReadinessWarning);
+    }
+
+    [Fact]
     public async Task Repairing_DoesNotLiftActiveExamRestrictionBeforeDeadline()
     {
         var deadline = _clock.GetUtcNow().AddMinutes(30);
@@ -391,8 +411,10 @@ public sealed class PolicyOrchestratorTests : IDisposable
         public Task<AppRestrictionResult> ClearRestrictionsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(AppRestrictionResult.Ok(AppRestrictionMode.None, "Cleared"));
 
-        public Task<(bool LaunchBlockingAvailable, bool WmiAvailable)> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult((true, true));
+        public AppRestrictionAvailability Availability { get; set; } = new(true, true, "ok");
+
+        public Task<AppRestrictionAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Availability);
     }
 
     private sealed class FakeProbe : IManagementConnectivityProbe
