@@ -30,6 +30,7 @@ $komutlar = [ordered]@{
     'ogrenci-sunucu-degistir' = @{ Kim = 'OGRENCI'; Aciklama = 'Ogretmenin IP adresi degistiyse eslestirmeyi koruyarak yeni adrese gecer.'; Ornek = '.\ogrenci-sunucu-degistir  YENI-IP' }
     'ogrenci-durum'    = @{ Kim = 'OGRENCI';  Aciklama = 'Hizmet, surum, hazirlik (yonetici/firewall/acilis engeli), mod ve Tray durumunu gosterir.'; Ornek = '.\ogrenci-durum' }
     'internet-geri-ac' = @{ Kim = 'OGRENCI';  Aciklama = 'ACIL: Ogretmen kapali olsa bile tum Senkron kisitlamalarini kaldirir.'; Ornek = '.\internet-geri-ac' }
+    'sifirla'          = @{ Kim = 'HERKES';   Aciklama = 'Verileri sifirlar, kurulum kalir: ogretmende veritabani+sertifika, ogrencide eslestirme+durum.'; Ornek = '.\sifirla  [onizle]' }
     'test-temizle'     = @{ Kim = 'HERKES';   Aciklama = 'Test bitince her seyi siler: Agent, Tray, veri klasoru, 5443 kurali.'; Ornek = '.\test-temizle' }
     'komutlar'         = @{ Kim = 'HERKES';   Aciklama = 'Bu listeyi gosterir.'; Ornek = '.\komutlar' }
 }
@@ -101,6 +102,13 @@ if ($Komut -eq 'komutlar') {
         }
     } catch { }
     exit 0
+}
+
+if ($Komut -eq 'sifirla') {
+    # Teacher data is in the current user's profile, so this command elevates only for the
+    # student part (inside the script), not up front.
+    & (Join-Path $PSScriptRoot 'reset-senkron.ps1') $Arg1
+    exit $LASTEXITCODE
 }
 
 if ($guncelleyenKomutlar -contains $Komut) {

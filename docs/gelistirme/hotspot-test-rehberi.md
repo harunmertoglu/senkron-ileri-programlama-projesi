@@ -12,6 +12,7 @@ Ethernet kablosu olmadan, **1 Öğretmen + 3 Öğrenci Windows laptopu** ve **1 
 | Öğrenci | `.\ogrenci-sunucu-degistir YENI-IP` | Öğretmen laptopu hotspot'tan **farklı bir IP** aldıysa öğrenciyi yeni adrese taşır. Eşleştirme ve sabitlenmiş sertifika korunur; yeni adresteki sunucu aynı sertifikayı göstermezse hiçbir şey değişmez. |
 | Öğrenci | `.\ogrenci-durum` | Hizmet, Agent sürümü (depodaki kodla aynı mı), hazırlık (yönetici / güvenlik duvarı / açılış engeli), aktif mod ve Tray durumunu gösterir. |
 | Öğrenci | `.\internet-geri-ac` | **ACİL:** Öğretmen kapalı olsa bile tüm Senkron kısıtlamalarını kaldırır. |
+| Herkes | `.\sifirla [onizle]` | Kurulumu bırakıp **verileri sıfırlar** (sıfırdan eşleştirme için). Öğretmende paneli kapatır, sunucu veritabanını (cihazlar, eşleştirmeler, parola, modlar, geçmiş) ve TLS sertifikasını siler. Öğrencide önce tüm kısıtlamaları kaldırır, sonra eşleştirmeyi, politika durumunu ve olay kuyruğunu siler. `onizle` yalnızca neyin silineceğini gösterir. |
 | Herkes | `.\test-temizle` | Test bitince Agent, Tray, veri klasörü ve 5443 kuralını siler (onay ister). |
 | Herkes | `.\komutlar` | Bu listeyi terminalde gösterir. |
 
@@ -120,6 +121,12 @@ Yeniden eşleştirme **gerekmez**; iki taraf da kaldığı yerden devam eder.
   ```powershell
   .\internet-geri-ac
   ```
+- **Kurulumu koruyup her şeyi sıfırdan eşleştirmek için (öğretmen ve öğrencilerde):**
+  ```powershell
+  .\sifirla onizle   # önce neyin silineceğine bakın
+  .\sifirla
+  ```
+  *(Öğretmen sonra `.\ogretmen-baslat` ile yeni parola belirler; panel yeni bir sertifika ve parmak izi üretir. Öğrenciler `.\ogrenci-katil` ile yeni kod ve parmak iziyle eşleşir. Öğrencide kısıtlamalar kaldırılamazsa hiçbir veri silinmez.)*
 - **Test bittikten sonra 4 laptopun tamamını (hem öğretmen hem öğrenci) tertemiz eski haline döndürmek için:**
   ```powershell
   .\test-temizle

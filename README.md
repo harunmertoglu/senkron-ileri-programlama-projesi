@@ -29,6 +29,7 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 | Öğrenci | `.\ogrenci-sunucu-degistir YENI-IP` | Öğretmenin IP'si değiştiyse eşleştirmeyi koruyarak yeni adrese geçer (sertifika doğrulanır) |
 | Öğrenci | `.\ogrenci-durum` | Hizmet, Agent sürümü, hazırlık kontrolleri, aktif mod ve Tray durumunu gösterir |
 | Öğrenci | `.\internet-geri-ac` | **Acil:** öğretmen kapalı olsa bile tüm kısıtlamaları kaldırır |
+| Herkes | `.\sifirla [onizle]` | Verileri sıfırlar, kurulum kalır: öğretmende veritabanı + sertifika, öğrencide eşleştirme + durum (önce kısıtlamaları kaldırır) |
 | Herkes | `.\test-temizle` | Test sonrası her şeyi kaldırır (onay ister) |
 | Herkes | `.\komutlar` | Komut listesini gösterir |
 
