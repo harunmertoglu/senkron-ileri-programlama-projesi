@@ -103,8 +103,24 @@ Kontrol edin:
     Write-Host "TCP baglantisi basarili ($($uri.Host):$($uri.Port))." -ForegroundColor Green
 }
 
-# 3. Publish Agent & Tray if missing or -Rebuild specified
-if ($Rebuild -or -not (Test-Path $agentExeSrc)) {
+function Test-SourceNewerThan {
+    # True when any source file is newer than the published exe (e.g. after git pull).
+    param([string]$Exe, [string[]]$SourceDirs)
+    if (-not (Test-Path $Exe)) { return $true }
+    $built = (Get-Item $Exe).LastWriteTimeUtc
+    foreach ($dir in $SourceDirs) {
+        if (-not (Test-Path $dir)) { continue }
+        $newer = Get-ChildItem -Path $dir -Recurse -File -Include *.cs, *.xaml, *.csproj, *.json, *.ps1 -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' -and $_.LastWriteTimeUtc -gt $built } |
+            Select-Object -First 1
+        if ($newer) { return $true }
+    }
+    return $false
+}
+
+# 3. Publish Agent & Tray if missing, outdated (after git pull) or -Rebuild specified
+$sharedSrc = Join-Path $repoRoot "src\Senkron.Shared"
+if ($Rebuild -or (Test-SourceNewerThan -Exe $agentExeSrc -SourceDirs @((Join-Path $repoRoot "src\Senkron.Agent"), $sharedSrc))) {
     $agentProj = Join-Path $repoRoot "src\Senkron.Agent\Senkron.Agent.csproj"
     if (-not (Test-Path $agentProj)) {
         throw "Ne $agentExeSrc ne de kaynak proje ($agentProj) bulundu."
@@ -114,7 +130,7 @@ if ($Rebuild -or -not (Test-Path $agentExeSrc)) {
     if ($LASTEXITCODE -ne 0) { throw "Senkron.Agent derlemesi basarisiz oldu." }
 }
 
-if (-not $NoTray -and ($Rebuild -or -not (Test-Path $trayExeSrc))) {
+if (-not $NoTray -and ($Rebuild -or (Test-SourceNewerThan -Exe $trayExeSrc -SourceDirs @((Join-Path $repoRoot "src\Senkron.Tray"), $sharedSrc)))) {
     $trayProj = Join-Path $repoRoot "src\Senkron.Tray\Senkron.Tray.csproj"
     if (-not (Test-Path $trayProj)) {
         throw "Ne $trayExeSrc ne de kaynak proje ($trayProj) bulundu."

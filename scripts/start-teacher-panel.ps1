@@ -26,6 +26,21 @@ $panelExe = Join-Path $publishDir "Senkron.Panel.exe"
 $panelProj = Join-Path $repoRoot "Senkron.Panel\Senkron.Panel.csproj"
 $fwRuleName = "Senkron Management Server $Port"
 
+function Test-SourceNewerThan {
+    # True when any source file is newer than the published exe (e.g. after git pull).
+    param([string]$Exe, [string[]]$SourceDirs)
+    if (-not (Test-Path $Exe)) { return $true }
+    $built = (Get-Item $Exe).LastWriteTimeUtc
+    foreach ($dir in $SourceDirs) {
+        if (-not (Test-Path $dir)) { continue }
+        $newer = Get-ChildItem -Path $dir -Recurse -File -Include *.cs, *.xaml, *.csproj, *.json, *.ps1 -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' -and $_.LastWriteTimeUtc -gt $built } |
+            Select-Object -First 1
+        if ($newer) { return $true }
+    }
+    return $false
+}
+
 function Test-IsAdmin {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -111,10 +126,20 @@ if (-not $existingRule) {
     Write-Host "Guvenlik duvari kurali zaten mevcut: $fwRuleName" -ForegroundColor DarkGray
 }
 
-# 3. Publish Senkron.Panel if missing or -Rebuild specified
-if ($Rebuild -or -not (Test-Path $panelExe)) {
+# 3. Publish Senkron.Panel if missing, outdated (after git pull) or -Rebuild specified
+$panelSources = @(
+    (Join-Path $repoRoot "Senkron.Panel"),
+    (Join-Path $repoRoot "src\Senkron.Server"),
+    (Join-Path $repoRoot "src\Senkron.Shared"))
+if ($Rebuild -or (Test-SourceNewerThan -Exe $panelExe -SourceDirs $panelSources)) {
     if (-not (Test-Path $panelProj)) {
         throw "Ne $panelExe ne de kaynak proje ($panelProj) bulundu."
+    }
+    $running = Get-Process -Name "Senkron.Panel" -ErrorAction SilentlyContinue
+    if ($running) {
+        Write-Host "Acik olan eski Panel kapatiliyor (yeni surum derlenecek)..." -ForegroundColor Yellow
+        $running | Stop-Process -Force
+        Start-Sleep -Seconds 1
     }
     Write-Host "`nSenkron.Panel derleniyor (ilk seferde ~20-40 sn surebilir)..." -ForegroundColor Yellow
     & dotnet publish $panelProj -c Release -r win-x64 --self-contained true -o $publishDir
