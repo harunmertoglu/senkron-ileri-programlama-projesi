@@ -92,14 +92,9 @@ public sealed class AgentConnectionWorker : BackgroundService
                 httpOptions.HttpMessageHandlerFactory = _ =>
                     TlsCertificatePinning.CreatePinnedHttpMessageHandler(identity.ServerThumbprintSha256);
             })
-            .WithAutomaticReconnect(new[]
-            {
-                TimeSpan.FromSeconds(2),
-                TimeSpan.FromSeconds(5),
-                TimeSpan.FromSeconds(10),
-                TimeSpan.FromSeconds(20),
-                TimeSpan.FromSeconds(30)
-            })
+            .WithAutomaticReconnect(_options.Value.ReconnectDelaysSeconds
+                .Select(seconds => TimeSpan.FromSeconds(Math.Max(0, seconds)))
+                .ToArray())
             .Build();
 
         _connection = connection;
@@ -147,6 +142,14 @@ public sealed class AgentConnectionWorker : BackgroundService
                 if (latestIdentity is null || !latestIdentity.IsComplete)
                 {
                     _logger.LogWarning("Device identity revoked or removed. Disconnecting.");
+                    break;
+                }
+
+                // Automatic reconnect gave up (panel closed longer than its schedule): end this
+                // session so ExecuteAsync builds a new connection instead of waiting forever.
+                if (connection.State == HubConnectionState.Disconnected)
+                {
+                    _logger.LogWarning("Connection to management server closed; starting a new connection.");
                     break;
                 }
 

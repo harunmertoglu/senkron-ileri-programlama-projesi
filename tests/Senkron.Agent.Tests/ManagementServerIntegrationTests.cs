@@ -242,6 +242,53 @@ public sealed class ManagementServerIntegrationTests
     }
 
     [Fact]
+    public async Task AgentReconnects_WhenPanelComesBackAfterAutomaticRetriesWereExhausted()
+    {
+        // Field bug: the teacher closed the panel for longer than SignalR's automatic reconnect
+        // schedule; the agent then stayed disconnected until its service was restarted.
+        using var folder = new TempDirectory();
+        using var certificate = SelfSignedCertFactory.CreateDevelopmentCertificate();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        var port = GetFreePort();
+        using var agent = new TestAgent(Path.Combine(folder.Path, "agent"), reconnectDelaysSeconds: [0]);
+
+        string deviceId;
+        await using (var first = await StartServerAsync(folder, certificate, TimeProvider.System, port))
+        {
+            var registry = first.Services.GetRequiredService<DeviceRegistry>();
+            deviceId = await agent.PairAsync(GetServerAddress(first), registry.GeneratePairingCode(), thumbprint, deadline.Token);
+            await agent.Worker.StartAsync(deadline.Token);
+            await WaitForAsync(() => registry.GetDevices().Single().ConnectionStatus == DeviceConnectionStatus.Online, deadline.Token);
+            await first.StopAsync(deadline.Token);
+        }
+
+        try
+        {
+            // Long enough for the (shortened) automatic reconnect attempts to give up.
+            await Task.Delay(TimeSpan.FromSeconds(3), deadline.Token);
+
+            await using var second = await StartServerAsync(folder, certificate, TimeProvider.System, port);
+            var reopened = second.Services.GetRequiredService<DeviceRegistry>();
+            await WaitForAsync(() => reopened.GetDevices().Single(d => d.DeviceId == deviceId).ConnectionStatus
+                == DeviceConnectionStatus.Online, deadline.Token);
+        }
+        finally
+        {
+            await agent.Worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private static int GetFreePort()
+    {
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    [Fact]
     public async Task RevocationAndPanelPasswordSurviveRestartWithoutDeletingActivity()
     {
         using var folder = new TempDirectory();
@@ -359,11 +406,11 @@ public sealed class ManagementServerIntegrationTests
         Assert.Null(dispatcher.GetDevicePolicies()[first].Target);
     }
 
-    private static async Task<WebApplication> StartServerAsync(TempDirectory folder, X509Certificate2 certificate, TimeProvider clock)
+    private static async Task<WebApplication> StartServerAsync(TempDirectory folder, X509Certificate2 certificate, TimeProvider clock, int port = 0)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.ConfigureKestrel(server =>
-            server.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+            server.Listen(IPAddress.Loopback, port, listen => listen.UseHttps(certificate)));
         builder.Services.AddSingleton(clock);
         builder.Services.AddSenkronServer(Path.Combine(folder.Path, "test-server.db"));
         var app = builder.Build();
@@ -413,10 +460,16 @@ public sealed class ManagementServerIntegrationTests
 
     private sealed class TestAgent : IDisposable
     {
-        public TestAgent(string directory, TimeProvider? clock = null)
+        public TestAgent(string directory, TimeProvider? clock = null, int[]? reconnectDelaysSeconds = null)
         {
             clock ??= TimeProvider.System;
-            var options = Options.Create(new AgentOptions { DataDirectory = directory, UseSimulatedFirewall = true });
+            var agentOptions = new AgentOptions { DataDirectory = directory, UseSimulatedFirewall = true };
+            if (reconnectDelaysSeconds is not null)
+            {
+                agentOptions.ReconnectDelaysSeconds = reconnectDelaysSeconds;
+                agentOptions.HeartbeatIntervalSeconds = 3;
+            }
+            var options = Options.Create(agentOptions);
             var identity = new FileAgentIdentityStore(options, NullLogger<FileAgentIdentityStore>.Instance);
             var state = new FileAgentStateStore(options, NullLogger<FileAgentStateStore>.Instance);
             var probe = new HttpManagementConnectivityProbe(identity, options,

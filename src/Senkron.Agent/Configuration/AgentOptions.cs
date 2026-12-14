@@ -11,6 +11,13 @@ public sealed class AgentOptions
     public string? DataDirectory { get; set; }
 
     public int HeartbeatIntervalSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// Waits between SignalR's automatic reconnect attempts. When they are used up the agent
+    /// starts a new connection itself (every few seconds), so a panel closed for a long time
+    /// is found again as soon as it is back.
+    /// </summary>
+    public int[] ReconnectDelaysSeconds { get; set; } = [2, 5, 10, 20, 30];
     public int DeadlineCheckIntervalSeconds { get; set; } = 5;
     public int ConnectivityVerifyTimeoutSeconds { get; set; } = 10;
 
