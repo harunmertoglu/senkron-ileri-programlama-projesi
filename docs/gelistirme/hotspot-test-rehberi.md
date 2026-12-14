@@ -2,6 +2,22 @@
 
 Ethernet kablosu olmadan, **1 Öğretmen + 3 Öğrenci Windows laptopu** ve **1 telefon hotspot'u** ile tüm Senkron özelliklerini en pratik şekilde test etme rehberidir.
 
+## Kısa Komutlar (depo kök klasöründe)
+
+| Kim | Komut | Ne yapar? |
+| :--- | :--- | :--- |
+| Öğretmen | `.\ogretmen-baslat [IP]` | Paneli hotspot IP adresinde başlatır, gelen TCP 5443 portunu açar. |
+| Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | Agent + Tray kurar, öğretmen paneline eşleştirir ve başlatır. |
+| Öğrenci | `.\ogrenci-guncelle` | `git pull` sonrası Agent + Tray'i yeniden kurar; eşleştirme korunur. |
+| Öğrenci | `.\ogrenci-durum` | Hizmet, eşleştirme, aktif mod, internet ve Tray durumunu gösterir. |
+| Öğrenci | `.\internet-geri-ac` | **ACİL:** Öğretmen kapalı olsa bile tüm Senkron kısıtlamalarını kaldırır. |
+| Herkes | `.\test-temizle` | Test bitince Agent, Tray, veri klasörü ve 5443 kuralını siler (onay ister). |
+| Herkes | `.\komutlar` | Bu listeyi terminalde gösterir. |
+
+- Komutlar yönetici izni gerektiriyorsa kendiliğinden **UAC** ister ve yeni pencerede devam eder; "Yönetici PowerShell" açmanıza gerek yoktur.
+- `.cmd` dosyalarına Gezgin'de **çift tıklayarak** da çalıştırabilirsiniz. Parametre verilmezse eksik bilgiler sırayla sorulur.
+- Arka planda `scripts\senkron-komut.ps1` aşağıdaki uzun betikleri çağırır; uzun komutlar da çalışmaya devam eder.
+
 > **Neden telefon hotspot'u?** Üniversite veya kafe Wi-Fi'larında **AP Isolation (İstemci İzolasyonu)** cihazların birbirini görmesini engeller. Kendi telefonunuzdan açacağınız Wi-Fi hotspot'u hem tüm laptopları aynı yerel ağa alır hem de gerçek internet kesme/açma testine imkân verir.
 
 ---
@@ -19,10 +35,10 @@ Ethernet kablosu olmadan, **1 Öğretmen + 3 Öğrenci Windows laptopu** ve **1 
 
 ## 1. Öğretmen Laptopu (1. Laptop — Yönetici PowerShell)
 
-Repo klasöründe **Yönetici (Administrator) PowerShell** aç ve tek komutu çalıştır:
+Repo klasöründe PowerShell aç (veya `ogretmen-baslat.cmd` dosyasına çift tıkla):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start-teacher-panel.ps1
+.\ogretmen-baslat
 ```
 
 Bu betik otomatik olarak:
@@ -40,13 +56,13 @@ Panel açıldığında:
 
 ## 2. Öğrenci Laptopları (2., 3., 4. Laptoplar — Yönetici PowerShell)
 
-Her öğrenci laptopunda repo klasöründe **Yönetici (Administrator) PowerShell** aç ve tek komutu çalıştır:
+Her öğrenci laptopunda repo klasöründe PowerShell aç (veya `ogrenci-katil.cmd` dosyasına çift tıkla):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\join-student-lab.ps1
+.\ogrenci-katil
 ```
 
-Betik sırayla **Sunucu Adresi**, **12 Haneli Kod** ve (opsiyonel) **SHA-256 Parmak İzi**ni sorar *(istersen parametre olarak da verebilirsin: `-ServerUrl https://192.168.43.10:5443 -PairingCode ... -Thumbprint ...`)*.
+Betik sırayla **Sunucu Adresi**, **12 Haneli Kod** ve **SHA-256 Parmak İzi**ni sorar *(üçünü sırayla da verebilirsin: `.\ogrenci-katil https://192.168.43.10:5443 A1B2C3D4E5F6 <PARMAK-IZI>`)*. Kurulumdan sonra `.\ogrenci-durum` ile kontrol edebilirsin.
 
 Bu betik otomatik olarak:
 - Öğretmen laptopuna `5443` portundan ulaşılabildiğini doğrular,
@@ -76,10 +92,10 @@ Bu betik otomatik olarak:
 
 - **Herhangi bir öğrencide interneti anında geri açmak için (öğretmen laptopu kapalı olsa bile):**
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\scripts\recover-agent.ps1
+  .\internet-geri-ac
   ```
 - **Test bittikten sonra 4 laptopun tamamını (hem öğretmen hem öğrenci) tertemiz eski haline döndürmek için:**
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\scripts\cleanup-lab-test.ps1
+  .\test-temizle
   ```
   *(Öğrencide tüm Senkron kurallarını geri alır, `SenkronAgent` hizmetini, `Senkron.Tray`'i ve `%ProgramData%\Senkron` klasörünü siler; öğretmende gelen `5443` güvenlik duvarı kuralını kaldırır.)*

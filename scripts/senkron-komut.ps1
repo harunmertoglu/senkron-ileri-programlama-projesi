@@ -1,0 +1,140 @@
+<#
+.SYNOPSIS
+    Gercek gosterim icin kisa komutlarin ortak calistiricisi.
+    Depo kokundeki .cmd dosyalari (ogretmen-baslat, ogrenci-katil, ...) bu betigi cagirir.
+    Yonetici izni gerekiyorsa UAC ile kendini yeni pencerede yeniden baslatir.
+.EXAMPLE
+    .\ogretmen-baslat
+    .\ogrenci-katil https://192.168.43.10:5443 A1B2C3D4E5F6 <SHA256-PARMAK-IZI>
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)][string]$Komut = 'komutlar',
+    [Parameter(Position = 1)][string]$Arg1,
+    [Parameter(Position = 2)][string]$Arg2,
+    [Parameter(Position = 3)][string]$Arg3
+)
+
+$ErrorActionPreference = 'Stop'
+$agentInstallDir = 'C:\Program Files\Senkron\Agent'
+
+$komutlar = [ordered]@{
+    'ogretmen-baslat'  = @{ Kim = 'OGRETMEN'; Aciklama = 'Paneli hotspot IP adresinde baslatir, gelen TCP 5443 portunu acar.'; Ornek = '.\ogretmen-baslat  [IP]' }
+    'ogrenci-katil'    = @{ Kim = 'OGRENCI';  Aciklama = 'Agent + Tray kurar, ogretmen paneline eslestirir ve baslatir.'; Ornek = '.\ogrenci-katil  [ADRES KOD PARMAK-IZI]' }
+    'ogrenci-guncelle' = @{ Kim = 'OGRENCI';  Aciklama = 'git pull sonrasi Agent + Tray''i yeniden derleyip kurar; eslestirme korunur.'; Ornek = '.\ogrenci-guncelle' }
+    'ogrenci-durum'    = @{ Kim = 'OGRENCI';  Aciklama = 'Hizmet, eslestirme, aktif mod, internet ve Tray durumunu gosterir.'; Ornek = '.\ogrenci-durum' }
+    'internet-geri-ac' = @{ Kim = 'OGRENCI';  Aciklama = 'ACIL: Ogretmen kapali olsa bile tum Senkron kisitlamalarini kaldirir.'; Ornek = '.\internet-geri-ac' }
+    'test-temizle'     = @{ Kim = 'HERKES';   Aciklama = 'Test bitince her seyi siler: Agent, Tray, veri klasoru, 5443 kurali.'; Ornek = '.\test-temizle' }
+    'komutlar'         = @{ Kim = 'HERKES';   Aciklama = 'Bu listeyi gosterir.'; Ornek = '.\komutlar' }
+}
+
+function Show-Komutlar {
+    Write-Host ''
+    Write-Host '  SENKRON - Gercek gosterim komutlari (depo kok klasorunde calistirin)' -ForegroundColor Cyan
+    Write-Host '  ---------------------------------------------------------------------' -ForegroundColor DarkGray
+    foreach ($name in $komutlar.Keys) {
+        $k = $komutlar[$name]
+        Write-Host ('  {0,-9} ' -f $k.Kim) -NoNewline -ForegroundColor DarkYellow
+        Write-Host ('{0,-42}' -f $k.Ornek) -NoNewline -ForegroundColor Green
+        Write-Host $k.Aciklama
+    }
+    Write-Host ''
+    Write-Host '  Dosyalara Gezgin''de cift tiklayarak da calistirabilirsiniz; parametresiz' -ForegroundColor DarkGray
+    Write-Host '  calisan komutlar eksik bilgileri sirayla sorar.' -ForegroundColor DarkGray
+    Write-Host ''
+}
+
+function Test-Yonetici {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function ConvertTo-QuotedArgument([string]$value) {
+    return '"' + ($value -replace '"', '\"') + '"'
+}
+
+if (-not $komutlar.Contains($Komut)) {
+    Write-Host "Bilinmeyen komut: $Komut" -ForegroundColor Red
+    Show-Komutlar
+    exit 1
+}
+
+if ($Komut -eq 'komutlar') {
+    Show-Komutlar
+    # Keep the window open when started by double-click from Explorer (powershell <- cmd <- explorer).
+    try {
+        $cmdPid = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+        $launcherPid = (Get-CimInstance Win32_Process -Filter "ProcessId=$cmdPid").ParentProcessId
+        if ((Get-Process -Id $launcherPid -ErrorAction Stop).ProcessName -eq 'explorer') {
+            Read-Host 'Kapatmak icin Enter' | Out-Null
+        }
+    } catch { }
+    exit 0
+}
+
+# Every other command changes services, firewall or Program Files: elevate once via UAC.
+if (-not (Test-Yonetici)) {
+    Write-Host 'Yonetici izni gerekiyor. UAC penceresinde "Evet" deyin; komut yeni pencerede devam edecek.' -ForegroundColor Yellow
+    $relaunch = @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, $Komut)
+    foreach ($value in @($Arg1, $Arg2, $Arg3)) {
+        if (-not [string]::IsNullOrEmpty($value)) { $relaunch += $value }
+    }
+    $argumentLine = ($relaunch | ForEach-Object { ConvertTo-QuotedArgument $_ }) -join ' '
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argumentLine
+    exit 0
+}
+
+switch ($Komut) {
+    'ogretmen-baslat' {
+        $params = @{}
+        if ($Arg1) { $params.BindAddress = $Arg1 }
+        & (Join-Path $PSScriptRoot 'start-teacher-panel.ps1') @params
+    }
+
+    'ogrenci-katil' {
+        $params = @{}
+        if ($Arg1) { $params.ServerUrl = $Arg1 }
+        if ($Arg2) { $params.PairingCode = $Arg2 }
+        if ($Arg3) { $params.Thumbprint = $Arg3 }
+        & (Join-Path $PSScriptRoot 'join-student-lab.ps1') @params
+    }
+
+    'ogrenci-guncelle' {
+        & (Join-Path $PSScriptRoot 'join-student-lab.ps1') -UpdateOnly
+    }
+
+    'ogrenci-durum' {
+        $svc = Get-Service -Name 'SenkronAgent' -ErrorAction SilentlyContinue
+        if (-not $svc) {
+            Write-Host 'SenkronAgent hizmeti kurulu degil. Once .\ogrenci-katil calistirin.' -ForegroundColor Red
+            exit 1
+        }
+        Write-Host ''
+        Write-Host ("Hizmet (SenkronAgent) : {0}" -f $svc.Status) -ForegroundColor $(if ($svc.Status -eq 'Running') { 'Green' } else { 'Red' })
+        $tray = Get-Process -Name 'Senkron.Tray' -ErrorAction SilentlyContinue
+        Write-Host ("Ogrenci Tray penceresi: {0}" -f $(if ($tray) { 'Acik' } else { 'Kapali' })) -ForegroundColor $(if ($tray) { 'Green' } else { 'Yellow' })
+        Write-Host ''
+        # Run from the install folder so the installed appsettings.json (student SID etc.) is used.
+        Push-Location $agentInstallDir
+        try { & (Join-Path $agentInstallDir 'Senkron.Agent.exe') --status }
+        finally { Pop-Location }
+    }
+
+    'internet-geri-ac' {
+        # Run from the install folder so the installed appsettings.json (student SID etc.) is used.
+        if (Test-Path $agentInstallDir) { Push-Location $agentInstallDir } else { Push-Location $PSScriptRoot }
+        try { & (Join-Path $PSScriptRoot 'recover-agent.ps1') -InstallDir $agentInstallDir }
+        finally { Pop-Location }
+    }
+
+    'test-temizle' {
+        Write-Host 'Bu islem Senkron Agent hizmetini, Tray uygulamasini, %ProgramData%\Senkron klasorunu' -ForegroundColor Yellow
+        Write-Host 've ogretmen 5443 guvenlik duvari kuralini kaldirir (once tum kisitlamalar geri alinir).' -ForegroundColor Yellow
+        $answer = Read-Host 'Devam edilsin mi? (E/H)'
+        if ($answer -notmatch '^[EeYy]') {
+            Write-Host 'Iptal edildi.' -ForegroundColor DarkGray
+            exit 0
+        }
+        & (Join-Path $PSScriptRoot 'cleanup-lab-test.ps1')
+    }
+}

@@ -17,7 +17,21 @@
 | `tests/Senkron.Agent.Tests` | **Test** | TLS pinleme, Windows Firewall kural sırası/geri alma, politika orkestrasyonu, yerel SQLite kuyruğu ve gerçek Kestrel/SignalR uçtan uca xUnit testleri |
 | `scripts/` | **Operasyon** | Windows kurulum/kaldırma (`install-agent.ps1`, `uninstall-agent.ps1`, `install-kisi4-tray.ps1`, `uninstall-kisi4-tray.ps1`), acil kurtarma (`recover-agent.ps1`) ve doğrulama betikleri |
 
-## Hızlı Komutlar
+## Gerçek Gösterim Kısa Komutları
+
+Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönetici izni gerekirse UAC kendiliğinden istenir.
+
+| Kim | Komut | Ne yapar? |
+|---|---|---|
+| Öğretmen | `.\ogretmen-baslat [IP]` | Paneli hotspot IP adresinde başlatır, gelen TCP 5443 portunu açar |
+| Öğrenci | `.\ogrenci-katil [ADRES KOD PARMAK-IZI]` | Agent + Tray kurar, panele eşleştirir ve başlatır |
+| Öğrenci | `.\ogrenci-guncelle` | `git pull` sonrası Agent + Tray'i yeniden kurar (eşleştirme korunur) |
+| Öğrenci | `.\ogrenci-durum` | Hizmet, eşleştirme, aktif mod ve Tray durumunu gösterir |
+| Öğrenci | `.\internet-geri-ac` | **Acil:** öğretmen kapalı olsa bile tüm kısıtlamaları kaldırır |
+| Herkes | `.\test-temizle` | Test sonrası her şeyi kaldırır (onay ister) |
+| Herkes | `.\komutlar` | Komut listesini gösterir |
+
+## Geliştirici Komutları
 
 ```bash
 # Tüm çözümü derle ve 22 otomatik testi çalıştır:
