@@ -164,6 +164,113 @@ public sealed class PolicyOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task ApplyCommand_AcceptsVersionOneFromNewServer_AfterRepairing()
+    {
+        var orch = CreateOrchestrator();
+        Assert.Equal(CommandStatus.Applied, (await orch.ApplyCommandAsync(OrderedNormal(10))).Status);
+
+        await RepairWithNewServerAsync();
+        var afterRepair = CreateOrchestrator();
+
+        var result = await afterRepair.ApplyCommandAsync(OrderedInternetRestriction(1, "NEW-PANEL-DEVICE"));
+
+        Assert.Equal(CommandStatus.Applied, result.Status);
+        Assert.False(afterRepair.CurrentPolicy.InternetAllowed);
+        Assert.True(await _networkProvider.IsRestrictedAsync());
+    }
+
+    [Fact]
+    public async Task ApplyCommand_AcceptsVersionOne_WhenStateFileWasWrittenBeforePairingTracking()
+    {
+        // Field case: agent-state.json from earlier tests (no paired device recorded) with version 10.
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "state.json"), """
+            {
+              "EffectivePolicy": { "ModeName": "Normal", "ModeType": 0, "InternetAllowed": true, "PolicyVersion": 10 },
+              "LastOrderedPolicyVersion": 10,
+              "HasUnverifiedRestrictions": false,
+              "ClosedSessionIds": [],
+              "ProcessedCommandIds": []
+            }
+            """);
+        var orch = CreateOrchestrator();
+
+        var result = await orch.ApplyCommandAsync(OrderedInternetRestriction(1, "LAB-PC-01"));
+
+        Assert.Equal(CommandStatus.Applied, result.Status);
+        Assert.False(orch.CurrentPolicy.InternetAllowed);
+    }
+
+    [Fact]
+    public async Task Heartbeat_ReportsResetPolicyVersion_AfterRepairing_SoServerResendsTarget()
+    {
+        var orch = CreateOrchestrator();
+        await orch.ApplyCommandAsync(OrderedNormal(10));
+
+        await RepairWithNewServerAsync();
+        var heartbeat = await CreateOrchestrator().BuildHeartbeatAsync();
+
+        Assert.Equal("NEW-PANEL-DEVICE", heartbeat.DeviceId);
+        Assert.Equal(0, heartbeat.CurrentPolicy.PolicyVersion);
+    }
+
+    [Fact]
+    public async Task Repairing_DoesNotLiftActiveExamRestrictionBeforeDeadline()
+    {
+        var deadline = _clock.GetUtcNow().AddMinutes(30);
+        var orch = CreateOrchestrator();
+        await orch.ApplyCommandAsync(new PolicyCommand
+        {
+            TargetDeviceId = "LAB-PC-01",
+            SessionId = "exam-before-repair",
+            PolicyVersion = 7,
+            OrderAcrossSessions = true,
+            DesiredPolicy = new PolicyState
+            {
+                ModeName = "Sınav", ModeType = PolicyModeType.Exam, InternetAllowed = false, ExpiresAtUtc = deadline
+            }
+        });
+
+        await RepairWithNewServerAsync();
+        var afterRepair = CreateOrchestrator();
+        await afterRepair.InitializeOnStartupAsync();
+
+        Assert.False(afterRepair.CurrentPolicy.InternetAllowed);
+        Assert.Equal(deadline, afterRepair.CurrentPolicy.ExpiresAtUtc);
+        Assert.True(await _networkProvider.IsRestrictedAsync());
+    }
+
+    private Task RepairWithNewServerAsync() => _identityStore.SaveAsync(new AgentIdentity
+    {
+        DeviceId = "NEW-PANEL-DEVICE",
+        DeviceToken = "new-secret-token",
+        ServerUrl = "https://192.168.43.10:5443",
+        ServerThumbprintSha256 = new string('B', 64)
+    });
+
+    private static PolicyCommand OrderedNormal(int version) => new()
+    {
+        TargetDeviceId = "LAB-PC-01",
+        PolicyVersion = version,
+        OrderAcrossSessions = true,
+        DesiredPolicy = PolicyState.Normal(version)
+    };
+
+    private PolicyCommand OrderedInternetRestriction(int version, string deviceId) => new()
+    {
+        TargetDeviceId = deviceId,
+        SessionId = "new-panel-session",
+        PolicyVersion = version,
+        OrderAcrossSessions = true,
+        DesiredPolicy = new PolicyState
+        {
+            ModeName = "İnternet kısıtlı",
+            ModeType = PolicyModeType.Custom,
+            InternetAllowed = false,
+            ExpiresAtUtc = _clock.GetUtcNow().AddMinutes(40)
+        }
+    };
+
+    [Fact]
     public async Task ApplyCommand_ReportsPartialSuccess_WhenAppRestrictionFails()
     {
         _appProvider.ShouldFail = true;

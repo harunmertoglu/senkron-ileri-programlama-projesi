@@ -9,6 +9,13 @@ namespace Senkron.Agent.Storage;
 public sealed record PersistedAgentState
 {
     public PolicyState EffectivePolicy { get; init; } = PolicyState.Normal();
+
+    /// <summary>
+    /// Device id the version counters below belong to. Policy versions are numbered per
+    /// management server, so pairing with a different server must restart the numbering.
+    /// </summary>
+    public string? PairedDeviceId { get; init; }
+
     public int LastOrderedPolicyVersion { get; init; }
     public bool HasUnverifiedRestrictions { get; init; }
     public DateTimeOffset LastUpdatedUtc { get; init; } = DateTimeOffset.UtcNow;

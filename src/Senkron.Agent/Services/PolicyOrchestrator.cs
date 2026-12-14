@@ -67,8 +67,8 @@ public sealed class PolicyOrchestrator
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            _state = await _stateStore.LoadAsync(cancellationToken);
-            _initialized = true;
+            _initialized = false;
+            await EnsureInitializedCoreAsync(cancellationToken);
 
             var policy = _state.EffectivePolicy;
             var now = _timeProvider.GetUtcNow();
@@ -427,11 +427,44 @@ public sealed class PolicyOrchestrator
 
     private async Task EnsureInitializedCoreAsync(CancellationToken cancellationToken)
     {
-        if (_initialized)
+        if (!_initialized)
+        {
+            _state = await _stateStore.LoadAsync(cancellationToken);
+            _initialized = true;
+        }
+
+        await ResetVersionsIfPairedWithNewServerCoreAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Policy versions are numbered per management server (a fresh panel database starts at 1).
+    /// After pairing with a different server, the old server's counters would make the agent
+    /// reject every new command as "older" and make the server think the agent is up to date.
+    /// Only the version numbering restarts; any active restriction and its deadline are kept,
+    /// so re-pairing is never a way to leave an exam early.
+    /// </summary>
+    private async Task ResetVersionsIfPairedWithNewServerCoreAsync(CancellationToken cancellationToken)
+    {
+        var identity = await _identityStore.LoadAsync(cancellationToken);
+        if (identity is not { IsComplete: true }
+            || string.Equals(_state.PairedDeviceId, identity.DeviceId, StringComparison.Ordinal))
             return;
 
-        _state = await _stateStore.LoadAsync(cancellationToken);
-        _initialized = true;
+        _logger.LogInformation(
+            "Agent is paired as {DeviceId} (previous: {PreviousDeviceId}); restarting policy version numbering from {OldVersion}.",
+            identity.DeviceId,
+            _state.PairedDeviceId ?? "unknown",
+            Math.Max(_state.LastOrderedPolicyVersion, _state.EffectivePolicy.PolicyVersion));
+
+        _state = _state with
+        {
+            PairedDeviceId = identity.DeviceId,
+            LastOrderedPolicyVersion = 0,
+            EffectivePolicy = _state.EffectivePolicy with { PolicyVersion = 0 },
+            ProcessedCommandIds = new List<Guid>()
+        };
+
+        await _stateStore.SaveAsync(_state, cancellationToken);
     }
 
     private async Task<(NetworkPolicyResult Result, bool EffectiveInternetAllowed)> ApplyNetworkPolicyCoreAsync(

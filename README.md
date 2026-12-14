@@ -34,7 +34,7 @@ Depo kökünde çalıştırın (veya `.cmd` dosyasına çift tıklayın). Yönet
 ## Geliştirici Komutları
 
 ```bash
-# Tüm çözümü derle ve 22 otomatik testi çalıştır:
+# Tüm çözümü derle ve 26 otomatik testi çalıştır:
 dotnet build Senkron.slnx
 dotnet test tests/Senkron.Agent.Tests/Senkron.Agent.Tests.csproj --no-build
 
