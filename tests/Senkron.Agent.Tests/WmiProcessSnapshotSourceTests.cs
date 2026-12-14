@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Security.Principal;
 using Microsoft.Extensions.Options;
 using Senkron.Agent.ApplicationControl;
@@ -10,6 +11,7 @@ namespace Senkron.Agent.Tests;
 /// Real WMI (Win32_Process) on the test machine: the snapshot must work while observed
 /// applications are running, including a renamed copy of one.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class WmiProcessSnapshotSourceTests : IDisposable
 {
     private readonly List<Process> _started = [];

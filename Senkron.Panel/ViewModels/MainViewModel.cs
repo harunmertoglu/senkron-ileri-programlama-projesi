@@ -85,9 +85,10 @@ public partial class MainViewModel : ObservableObject
             }
             RefreshError = "";
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            RefreshError = "Sunucu kayıtları yenilenemedi.";
+            // Show the actual cause: a bare "could not refresh" hid a WPF error for a long time.
+            RefreshError = $"Sunucu kayıtları yenilenemedi: {ex.GetType().Name}: {ex.Message}";
         }
         finally
         {

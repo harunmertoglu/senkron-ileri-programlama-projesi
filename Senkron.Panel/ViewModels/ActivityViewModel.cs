@@ -11,7 +11,9 @@ public partial class ActivityViewModel : ObservableObject
 {
     private const string AllSessions = "Tüm oturumlar";
 
-    private readonly ObservableCollection<ActivityEvent> _events = new();
+    // Plain list (no change notifications): rows are replaced in one step and the view is
+    // refreshed once. Changing an observable source inside DeferRefresh throws in WPF.
+    private readonly List<ActivityEvent> _events = new();
 
     // VİTRİN: filtreye göre süzülmüş, yeniden eskiye sıralı olay listesi
     public ICollectionView EventsView { get; }
@@ -57,12 +59,8 @@ public partial class ActivityViewModel : ObservableObject
         if (_events.SequenceEqual(rows))
             return;
 
-        using (EventsView.DeferRefresh())
-        {
-            _events.Clear();
-            foreach (var row in rows)
-                _events.Add(row);
-        }
+        _events.Clear();
+        _events.AddRange(rows);
 
         var selected = SelectedSession;
         var sessions = rows.Select(row => row.SessionName).Where(name => name.Length > 0).Distinct().ToArray();
